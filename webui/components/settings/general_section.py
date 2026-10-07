@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from typing import TYPE_CHECKING
 
 from nicegui import app, ui
@@ -7,6 +9,7 @@ from yarl import URL
 
 from translate import _
 from constants import PriorityMode, State
+from webui.api_key import load_api_key, regenerate_api_key
 from webui.html_utils import request_notification_permission_js
 
 if TYPE_CHECKING:
@@ -143,6 +146,44 @@ class GeneralSection:
                     on_click=manager._twitch.state_change(State.INVENTORY_FETCH),
                 ).props("dense").classes("text-xs w-full")
 
+            with ui.card().props("flat bordered").classes("w-full q-pa-sm"):
+                ui.label(_("webui", "settings", "api", "name")).classes(
+                    "font-bold text-sm"
+                )
+                ui.label(_("webui", "settings", "api", "description")).classes(
+                    "text-xs text-grey"
+                )
+                api_key_input = (
+                    ui.input(value=load_api_key())
+                    .classes("w-full text-xs")
+                    .props("dense readonly")
+                )
+                with ui.row().classes("items-center gap-1"):
+                    ui.button(
+                        _("webui", "settings", "api", "regenerate"),
+                        on_click=lambda: regen_dialog.open(),
+                    ).props("dense").classes("text-xs")
+                    ui.button(
+                        icon="content_copy",
+                        on_click=lambda: self._copy_api_key(api_key_input.value),
+                    ).props("flat dense").tooltip(
+                        _("webui", "settings", "api", "copy_tooltip")
+                    )
+
+                with ui.dialog() as regen_dialog, ui.card():
+                    ui.label(_("webui", "settings", "api", "confirm"))
+                    with ui.row().classes("gap-2"):
+                        ui.button(
+                            _("webui", "settings", "api", "cancel"),
+                            on_click=regen_dialog.close,
+                        ).props("flat dense")
+                        ui.button(
+                            _("webui", "settings", "api", "regenerate"),
+                            on_click=lambda: self._regenerate_api_key(
+                                api_key_input, regen_dialog
+                            ),
+                        ).props("dense")
+
     def _on_language_change(self, language: str) -> None:
         try:
             _.set_language(language)
@@ -156,6 +197,15 @@ class GeneralSection:
         for client in app.clients():
             with client:
                 ui.run_javascript("location.reload()")
+
+    def _regenerate_api_key(self, field, dialog) -> None:
+        field.value = regenerate_api_key()
+        dialog.close()
+        ui.notify(_("webui", "settings", "api", "regenerated"), type="positive")
+
+    def _copy_api_key(self, key: str) -> None:
+        ui.run_javascript(f"navigator.clipboard.writeText({json.dumps(key)})")
+        ui.notify(_("webui", "settings", "api", "copied"))
 
     def _on_proxy_change(self, value: str) -> None:
         self._proxy_text = value
