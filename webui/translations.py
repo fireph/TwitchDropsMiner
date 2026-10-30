@@ -32,10 +32,12 @@ default_webui_translation: dict[str, Any] = {
             "general": {"language": "Language: ", "invalid_proxy": "Invalid proxy URL"},
             "notifications": {
                 "title": "Notifications",
-                "hint": "Send notifications through Apprise: add one URL per line "
+                "hint": "Send notifications through Apprise: add one URL per target "
                 "(discord://, tgram://, ntfy://, gotify://, mailto:// ...). "
                 "Delivery is outbound only.",
                 "urls": "Apprise URLs",
+                "add": "Add target",
+                "remove": "Remove target",
                 "docs": "Supported services",
                 "status_empty": "No targets configured yet.",
                 "status_configured": "{count} valid target(s) configured.",

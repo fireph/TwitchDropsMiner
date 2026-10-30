@@ -25,14 +25,7 @@ from webui.notifications import (
 if TYPE_CHECKING:
     from webui.manager import WebUIManager
 
-_PLACEHOLDER = "\n".join(
-    (
-        "discord://webhook_id/webhook_token",
-        "tgram://bot_token/chat_id",
-        "ntfy://topic",
-        "gotify://host/token",
-    )
-)
+_PLACEHOLDER = "discord://webhook_id/webhook_token"
 
 
 class NotificationSection:
@@ -71,13 +64,27 @@ class NotificationSection:
                 new_tab=True,
             ).classes("text-xs")
 
-            ui.textarea(
-                label=_("webui", "settings", "notifications", "urls"),
-                value="\n".join(str(url) for url in self._urls()),
-                placeholder=_PLACEHOLDER,
-                on_change=lambda e: self._on_urls(e.value, e.sender.client),
-            ).classes("w-full text-sm").props("dense outlined autogrow")
+            ui.label(_("webui", "settings", "notifications", "urls")).classes(
+                "text-sm mt-1"
+            )
+            with ui.row().classes("w-full items-center gap-1 no-wrap"):
+                new_url = (
+                    ui.input(placeholder=_PLACEHOLDER)
+                    .classes("flex-1 text-xs")
+                    .props("dense outlined")
+                )
+                ui.button(
+                    icon="add",
+                    on_click=lambda: self._on_add(new_url, client),
+                ).props("dense flat round").tooltip(
+                    _("webui", "settings", "notifications", "add")
+                )
+                new_url.on(
+                    "keydown.enter",
+                    lambda _=None: self._on_add(new_url, client),
+                )
 
+            widgets["list"] = ui.column().classes("w-full gap-1")
             widgets["status"] = ui.label("").classes(
                 "text-xs text-grey-500 whitespace-pre-wrap"
             )
@@ -109,7 +116,7 @@ class NotificationSection:
                 on_click=self._on_test,
             ).props("no-caps").classes("text-sm q-px-md mt-1")
 
-        self._refresh_status(client)
+        self._render(client)
         if hasattr(client, "on_disconnect"):
             client.on_disconnect(lambda cid=client.id: self._el.pop(cid, None))
 
@@ -123,12 +130,27 @@ class NotificationSection:
             raw = raw.splitlines()
         return [str(url).strip() for url in raw if str(url).strip()]
 
-    def _on_urls(self, value: str, client) -> None:
-        self._save(
-            "apprise_urls",
-            [line.strip() for line in (value or "").splitlines() if line.strip()],
-        )
-        self._refresh_status(client)
+    def _on_add(self, field, client) -> None:
+        """Append whatever is in the input, ignoring blanks and duplicates."""
+        url = (field.value or "").strip()
+        if not url:
+            return
+        urls = self._urls()
+        if url in urls:
+            field.value = ""
+            return
+        urls.append(url)
+        self._save("apprise_urls", urls)
+        field.value = ""
+        self._render(client)
+
+    def _on_remove(self, index: int, client) -> None:
+        urls = self._urls()
+        if not (0 <= index < len(urls)):
+            return
+        del urls[index]
+        self._save("apprise_urls", urls)
+        self._render(client)
 
     def _on_name(self, value: str) -> None:
         self._save("notification_name", (value or "").strip()[:64])
@@ -144,27 +166,47 @@ class NotificationSection:
     # Status line and test delivery
     # ------------------------------------------------------------------
 
-    def _refresh_status(self, client) -> None:
-        """Re-render one browser's validation summary from the saved settings."""
+    def _render(self, client) -> None:
+        """Redraw one browser's target list and validation summary."""
         widgets = self._el.get(getattr(client, "id", None), None)
-        if not widgets or "status" not in widgets:
+        if not widgets:
             return
         urls = self._urls()
+        valid, invalid = validate_urls(urls) if urls else ([], [])
+        invalid_set = set(invalid)
+
+        container = widgets.get("list")
+        if container is not None:
+            container.clear()
+            with container:
+                for index, url in enumerate(urls):
+                    with ui.row().classes(
+                        "w-full items-center gap-1 no-wrap text-xs"
+                    ):
+                        ui.label(redact_url(url)).classes(
+                            "flex-1 truncate "
+                            + ("text-red-400" if url in invalid_set else "")
+                        ).tooltip(url)
+                        ui.button(
+                            icon="close",
+                            on_click=lambda _, i=index: self._on_remove(i, client),
+                        ).props("flat dense round size=sm").tooltip(
+                            _("webui", "settings", "notifications", "remove")
+                        )
+
         if not apprise_available():
             text = _("webui", "settings", "notifications", "apprise_missing")
         elif not urls:
             text = _("webui", "settings", "notifications", "status_empty")
+        elif invalid:
+            shown = ", ".join(redact_url(url) for url in invalid)
+            text = _("webui", "settings", "notifications", "status_invalid").format(
+                urls=shown
+            )
         else:
-            valid, invalid = validate_urls(urls)
-            if invalid:
-                shown = ", ".join(redact_url(url) for url in invalid)
-                text = _("webui", "settings", "notifications", "status_invalid").format(
-                    urls=shown
-                )
-            else:
-                text = _(
-                    "webui", "settings", "notifications", "status_configured"
-                ).format(count=len(valid))
+            text = _("webui", "settings", "notifications", "status_configured").format(
+                count=len(valid)
+            )
         widgets["status"].set_text(text)  # type: ignore[attr-defined]
 
     async def _on_test(self) -> None:
