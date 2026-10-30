@@ -54,6 +54,65 @@ setattr(
 )
 
 
+# ---------------------------------------------------------------------------
+# Outbound notification settings and hooks
+#
+# Delivery is Apprise-only, so the fork stores a list of URLs instead of
+# per-service credentials. Secrets default to empty: nothing is sent until the
+# user supplies a target. The per-event toggles default to on so adding a
+# target starts delivering without a second trip through the UI.
+# ---------------------------------------------------------------------------
+
+_settings.default_settings["apprise_urls"] = []  # type: ignore[typeddict-unknown-key]
+_settings.default_settings["notification_name"] = ""  # type: ignore[typeddict-unknown-key]
+
+for _event in (
+    "drop_claimed",
+    "campaign_complete",
+    "channel_switch",
+    "fatal_error",
+    "startup",
+    "shutdown",
+):
+    _settings.default_settings[f"notify_{_event}"] = True  # type: ignore[typeddict-unknown-key]
+
+del _event
+
+
+# Campaign completion is only observable from the claim that consumes the last
+# drop, so compare ``finished`` before and after. Wrapping rather than editing
+# core keeps this WebUI-only.
+_original_timed_drop_claim = _inventory.TimedDrop.claim
+
+
+async def _timed_drop_claim(self):  # type: ignore[no-untyped-def]
+    campaign = getattr(self, "campaign", None)
+    finished_before = bool(getattr(campaign, "finished", False))
+    claimed = await _original_timed_drop_claim(self)
+    if (
+        claimed
+        and campaign is not None
+        and not finished_before
+        and getattr(campaign, "finished", False)
+    ):
+        try:
+            from .notifications import notifications
+
+            notifications.send(
+                "campaign_complete",
+                "Campaign completed",
+                f"{getattr(campaign, 'name', 'Unknown campaign')} "
+                "is now fully claimed.",
+            )
+        except Exception:
+            # A notification failure must never break the claim path.
+            pass
+    return claimed
+
+
+_inventory.TimedDrop.claim = _timed_drop_claim  # type: ignore[method-assign]
+
+
 if os.environ.get("WEBUI_TWITCH_LOGIN", "android-browser") == "android-browser":
     import twitch as _twitch
 

@@ -91,6 +91,11 @@ if UI_BACKEND == "nicegui":
         # so no nicegui.elements.* modules can be listed here — they would crash on startup.
         # Asset/data file pruning for unused elements is handled below via a.datas filtering.
     ]
+    # Apprise discovers its notification plugins by scanning apprise/plugins at
+    # runtime, so static analysis alone would bundle the core without them.
+    from PyInstaller.utils.hooks import collect_submodules
+
+    hiddenimports.extend(collect_submodules("apprise"))
 else:
     hiddenimports.append("PIL._tkinter_finder")
 

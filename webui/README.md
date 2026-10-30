@@ -151,6 +151,29 @@ The WebUI host, port, and authentication are configured via environment variable
 WEBUI_HOST=127.0.0.1 WEBUI_PORT=8080 WEBUI_AUTH=1 SECURE_CONNECTION=1 uv run --group nicegui python main_webui.py
 ```
 
+### Notifications
+
+Outbound notifications are delivered through [Apprise](https://github.com/caronc/apprise), so one list of URLs covers Discord, Telegram, ntfy, Gotify, Matrix, Slack, email and the rest.
+
+- Add one URL per line in **Settings → Notifications** (stored as `apprise_urls` in `config/settings.json`). The hint under previously saved URLs reports any that Apprise does not recognise.
+- The optional **Notification name** prefixes every outgoing title, which makes several miners reporting to the same channel easy to tell apart.
+- Each event can be toggled separately: drop claimed, campaign complete, channel switch, fatal error, startup and shutdown.
+- **Send test notification** validates the targets and delivers a probe message immediately.
+
+Delivery is outbound only: Apprise cannot receive commands, so anything two-way has to live outside the miner.
+
+```jsonc
+{
+  "apprise_urls": [
+    "discord://webhook_id/webhook_token",
+    "tgram://bot_token/chat_id"
+  ],
+  "notification_name": "TDM",
+  "notify_drop_claimed": true,
+  "notify_shutdown": true
+}
+```
+
 ## Features
 
 The WebUI provides all the functionality of the traditional GUI:
