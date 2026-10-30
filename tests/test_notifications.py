@@ -472,3 +472,41 @@ def test_claimed_drop_ledger_survives_reload(
     assert patches._load_claimed_drop_keys() == {"user#campaign#persisted"}
 
 
+def test_notification_wrapper_ignores_deleted_notifications(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from exceptions import GQLException
+
+    patches = _load_patches()
+    calls: list[tuple[Any, ...]] = []
+
+    async def _fake(self, user_id, message):  # type: ignore[no-untyped-def]
+        calls.append((user_id, message))
+        raise GQLException(
+            "[{'message': 'notification not found', 'path': ['deleteNotification']}]"
+        )
+
+    monkeypatch.setattr(patches, "_original_process_notifications", _fake)
+    asyncio.run(
+        patches._process_notifications(
+            SimpleNamespace(), 1, {"type": "create-notification"}
+        )
+    )
+    assert calls == [(1, {"type": "create-notification"})]
+
+
+def test_notification_wrapper_propagates_other_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from exceptions import GQLException
+
+    patches = _load_patches()
+
+    async def _fake(self, user_id, message):  # type: ignore[no-untyped-def]
+        raise GQLException("[{'message': 'service error'}]")
+
+    monkeypatch.setattr(patches, "_original_process_notifications", _fake)
+    with pytest.raises(GQLException):
+        asyncio.run(patches._process_notifications(SimpleNamespace(), 1, {}))
+
+

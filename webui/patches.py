@@ -12,7 +12,9 @@ import os
 
 import settings as _settings
 import inventory as _inventory
+import twitch as _twitch
 from constants import CONFIG_PATH as _CONFIG_PATH
+from exceptions import GQLException as _GQLException
 
 import webui.translations  # noqa
 
@@ -170,6 +172,25 @@ async def _timed_drop_claim(self):  # type: ignore[no-untyped-def]
 
 
 _inventory.TimedDrop.claim = _timed_drop_claim  # type: ignore[method-assign]
+
+
+# Twitch removes its own drop-confirmation notification once a drop is claimed.
+# A replayed event, or a claim made in another session, can make the miner try
+# to delete a notification that is already gone. That raises GQL
+# "notification not found" and would end the notification task, leaving the
+# rest of the session without drop-claim updates. Ignore exactly that case.
+_original_process_notifications = _twitch.Twitch.process_notifications
+
+
+async def _process_notifications(self, user_id, message):  # type: ignore[no-untyped-def]
+    try:
+        await _original_process_notifications(self, user_id, message)
+    except _GQLException as exc:
+        if "notification not found" not in str(exc):
+            raise
+
+
+_twitch.Twitch.process_notifications = _process_notifications  # type: ignore[method-assign]
 
 
 if os.environ.get("WEBUI_TWITCH_LOGIN", "android-browser") == "android-browser":
