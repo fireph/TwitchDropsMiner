@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import asyncio
-import os
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from translate import _
+from webui.login_mode import browser_login_enabled
 
 if TYPE_CHECKING:
     from yarl import URL
@@ -28,9 +28,8 @@ class LoginFormAdapter:
         self._manager = manager
         self._confirm = asyncio.Event()
         self.page_url: "URL | None" = None
-        self.browser_login_enabled = (
-            os.environ.get("WEBUI_TWITCH_LOGIN", "android-browser") == "android-browser"
-        )
+        self.user_code: str = ""
+        self.browser_login_enabled = browser_login_enabled()
         self._browser_cancel = asyncio.Event()
         if self.browser_login_enabled:
             from webui.browser_display import BrowserDisplay
@@ -49,9 +48,17 @@ class LoginFormAdapter:
         return LoginData("", "", "")
 
     async def ask_enter_code(self, page_url: "URL", user_code: str) -> None:
-        """Show the login button and wait for the user to click it before polling begins."""
-        self.page_url = page_url
+        """Show the activation code and wait for the user to click login."""
+        self.user_code = user_code
+        # Twitch returns the bare verification URL; the code has to travel as a
+        # query parameter so the activation page can prefill it.
+        self.page_url = page_url.with_query(
+            {**page_url.query, "device-code": user_code}
+        )
         self.update(_("gui", "login", "required"), None)
+        self._manager.main_panel.set_device_code(user_code, str(self.page_url))
+        self._manager.print(f"{_('webui', 'login', 'device_code')}: {user_code}")
+        self._manager.print(str(self.page_url))
         self._manager.grab_attention(sound=False)
         self._manager.print(_("gui", "login", "request"))
         await self.wait_for_login_press()

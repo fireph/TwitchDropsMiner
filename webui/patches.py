@@ -7,12 +7,15 @@ fork keeps its diff against upstream minimal.
 
 from __future__ import annotations
 
-import os
-
 import settings as _settings
 import inventory as _inventory
 
 import webui.translations  # noqa
+from webui.login_mode import (
+    browser_login_enabled,
+    device_code_login,
+    login_client_type,
+)
 
 _settings.default_settings["priority_link_override"] = False  # type: ignore[typeddict-unknown-key]
 
@@ -54,10 +57,25 @@ setattr(
 )
 
 
-if os.environ.get("WEBUI_TWITCH_LOGIN", "android-browser") == "android-browser":
+if browser_login_enabled():
     import twitch as _twitch
 
     async def _android_browser_login(self) -> str:
         return await self._twitch.gui.login.ask_browser_login()
 
     _twitch._AuthState._oauth_login = _android_browser_login
+elif device_code_login():
+    # Twitch's /oauth2/device endpoint rejects the ANDROID_APP client id and
+    # the resulting token is bound to the client that requested it, so the
+    # Smart Box client has to be used for the whole session. This branch only
+    # runs when the device-code flow was explicitly selected; the default
+    # client type remains ANDROID_APP.
+    import twitch as _twitch
+
+    _upstream_twitch_init = _twitch.Twitch.__init__
+
+    def _device_code_twitch_init(self, settings) -> None:
+        _upstream_twitch_init(self, settings)
+        self._client_type = login_client_type()
+
+    _twitch.Twitch.__init__ = _device_code_twitch_init  # type: ignore[method-assign]
