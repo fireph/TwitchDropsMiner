@@ -388,3 +388,56 @@ def test_claim_wrapper_stays_quiet_when_already_finished(
     )
     assert asyncio.run(patches._timed_drop_claim(SimpleNamespace(campaign=campaign)))
     assert sent == []
+
+
+def test_claim_wrapper_skips_already_claimed_drop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    patches = _load_patches()
+
+    calls: list[str] = []
+
+    async def _fake_claim(self) -> bool:
+        calls.append("claim")
+        return True
+
+    monkeypatch.setattr(patches, "_original_timed_drop_claim", _fake_claim)
+    drop = SimpleNamespace(
+        campaign=SimpleNamespace(finished=False),
+        is_claimed=True,
+        claim_id="user#campaign#already-claimed",
+    )
+
+    assert asyncio.run(patches._timed_drop_claim(drop))
+    assert calls == []
+
+
+def test_claim_wrapper_skips_replayed_claim(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    patches = _load_patches()
+
+    calls: list[str] = []
+
+    async def _fake_claim(self) -> bool:
+        calls.append("claim")
+        return True
+
+    monkeypatch.setattr(patches, "_original_timed_drop_claim", _fake_claim)
+    campaign = SimpleNamespace(finished=False)
+
+    first = SimpleNamespace(
+        campaign=campaign, is_claimed=False, claim_id="user#campaign#replayed"
+    )
+    assert asyncio.run(patches._timed_drop_claim(first))
+    assert calls == ["claim"]
+
+    # Inventory refetch creates a new object that Twitch still reports as
+    # unclaimed; the replayed drop-claim event must not notify again.
+    replayed = SimpleNamespace(
+        campaign=campaign, is_claimed=False, claim_id="user#campaign#replayed"
+    )
+    assert asyncio.run(patches._timed_drop_claim(replayed))
+    assert calls == ["claim"]
+    assert replayed.is_claimed is True
+

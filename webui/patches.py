@@ -84,11 +84,39 @@ del _event
 # core keeps this WebUI-only.
 _original_timed_drop_claim = _inventory.TimedDrop.claim
 
+# Drop objects are rebuilt on every inventory fetch, and Twitch may keep
+# reporting a just-claimed drop as unclaimed for a while. Without a per-process
+# memory, a replayed drop-claim event or an inventory refresh claims the drop
+# again, printing and notifying "Mined Drop" every time. key -> claim id (which
+# includes the user id, so another account can still claim the same drop).
+_claimed_drop_keys: set[str] = set()
+
+
+def _drop_claim_key(drop) -> str | None:  # type: ignore[no-untyped-def]
+    claim_id = getattr(drop, "claim_id", None)
+    if claim_id:
+        return str(claim_id)
+    drop_id = getattr(drop, "id", None)
+    if not drop_id:
+        return None
+    campaign_id = getattr(getattr(drop, "campaign", None), "id", None)
+    return f"{campaign_id}#{drop_id}" if campaign_id else str(drop_id)
+
 
 async def _timed_drop_claim(self):  # type: ignore[no-untyped-def]
+    key = _drop_claim_key(self)
+    if getattr(self, "is_claimed", False) or (
+        key is not None and key in _claimed_drop_keys
+    ):
+        # Upstream reports success for an already-claimed drop, which would
+        # print and notify a second time. Stay silent instead.
+        self.is_claimed = True
+        return True
     campaign = getattr(self, "campaign", None)
     finished_before = bool(getattr(campaign, "finished", False))
     claimed = await _original_timed_drop_claim(self)
+    if claimed and key is not None:
+        _claimed_drop_keys.add(key)
     if (
         claimed
         and campaign is not None
