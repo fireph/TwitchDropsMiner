@@ -8,7 +8,7 @@ from yarl import URL
 from translate import _
 from constants import PriorityMode, State
 from webui.html_utils import request_notification_permission_js
-from webui.privacy import USER_ID_DISPLAYS, is_valid_user_id_display
+from webui.privacy import is_valid_user_id_display
 
 if TYPE_CHECKING:
     from webui.manager import WebUIManager
