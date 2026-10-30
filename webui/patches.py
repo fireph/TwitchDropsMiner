@@ -7,10 +7,12 @@ fork keeps its diff against upstream minimal.
 
 from __future__ import annotations
 
+import json
 import os
 
 import settings as _settings
 import inventory as _inventory
+from constants import CONFIG_PATH as _CONFIG_PATH
 
 import webui.translations  # noqa
 
@@ -85,11 +87,40 @@ del _event
 _original_timed_drop_claim = _inventory.TimedDrop.claim
 
 # Drop objects are rebuilt on every inventory fetch, and Twitch may keep
-# reporting a just-claimed drop as unclaimed for a while. Without a per-process
-# memory, a replayed drop-claim event or an inventory refresh claims the drop
-# again, printing and notifying "Mined Drop" every time. key -> claim id (which
-# includes the user id, so another account can still claim the same drop).
-_claimed_drop_keys: set[str] = set()
+# reporting a just-claimed drop as unclaimed for a while (notably after a
+# campaign ends). Without a memory, a replayed drop-claim event, an inventory
+# refresh, or a container restart claims the drop again, printing and notifying
+# "Mined Drop" every time. The ledger is persisted in the config folder so a
+# restart stays quiet too. Keys are claim ids, which include the user id, so
+# another account can still claim the same drop.
+_CLAIMED_DROPS_PATH = _CONFIG_PATH / "webui_claimed_drops.json"
+
+
+def _load_claimed_drop_keys() -> set[str]:
+    try:
+        data = json.loads(_CLAIMED_DROPS_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    if not isinstance(data, list):
+        return set()
+    return {str(key) for key in data}
+
+
+_claimed_drop_keys: set[str] = _load_claimed_drop_keys()
+
+
+def _remember_claimed_drop(key: str) -> None:
+    _claimed_drop_keys.add(key)
+    try:
+        _CLAIMED_DROPS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        temp_path = _CLAIMED_DROPS_PATH.with_suffix(".tmp")
+        temp_path.write_text(
+            json.dumps(sorted(_claimed_drop_keys), indent=2), encoding="utf-8"
+        )
+        temp_path.replace(_CLAIMED_DROPS_PATH)
+    except OSError:
+        # A read-only config folder must not break claiming.
+        pass
 
 
 def _drop_claim_key(drop) -> str | None:  # type: ignore[no-untyped-def]
@@ -116,7 +147,7 @@ async def _timed_drop_claim(self):  # type: ignore[no-untyped-def]
     finished_before = bool(getattr(campaign, "finished", False))
     claimed = await _original_timed_drop_claim(self)
     if claimed and key is not None:
-        _claimed_drop_keys.add(key)
+        _remember_claimed_drop(key)
     if (
         claimed
         and campaign is not None

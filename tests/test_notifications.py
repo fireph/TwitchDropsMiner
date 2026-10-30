@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 from typing import Any
 
@@ -413,9 +414,10 @@ def test_claim_wrapper_skips_already_claimed_drop(
 
 
 def test_claim_wrapper_skips_replayed_claim(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:
     patches = _load_patches()
+    monkeypatch.setattr(patches, "_CLAIMED_DROPS_PATH", tmp_path / "claimed.json")
 
     calls: list[str] = []
 
@@ -440,4 +442,33 @@ def test_claim_wrapper_skips_replayed_claim(
     assert asyncio.run(patches._timed_drop_claim(replayed))
     assert calls == ["claim"]
     assert replayed.is_claimed is True
+
+
+def test_claimed_drop_ledger_survives_reload(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    patches = _load_patches()
+    ledger = tmp_path / "claimed.json"
+    monkeypatch.setattr(patches, "_CLAIMED_DROPS_PATH", ledger)
+    monkeypatch.setattr(patches, "_claimed_drop_keys", set())
+
+    async def _fake_claim(self) -> bool:
+        return True
+
+    monkeypatch.setattr(patches, "_original_timed_drop_claim", _fake_claim)
+    drop = SimpleNamespace(
+        campaign=SimpleNamespace(finished=True),
+        is_claimed=False,
+        claim_id="user#campaign#persisted",
+    )
+    assert asyncio.run(patches._timed_drop_claim(drop))
+
+    assert json.loads(ledger.read_text(encoding="utf-8")) == [
+        "user#campaign#persisted"
+    ]
+
+    # Simulate a restart: the in-memory set is rebuilt from the file.
+    monkeypatch.setattr(patches, "_claimed_drop_keys", set())
+    assert patches._load_claimed_drop_keys() == {"user#campaign#persisted"}
+
 
