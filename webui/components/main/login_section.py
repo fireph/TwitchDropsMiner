@@ -125,8 +125,13 @@ class LoginSection:
                     ui.spinner(size="sm").bind_visibility_from(self, "_browser_starting")
                     ui.label(_("webui", "login", "browser_login")).classes("text-xs")
             else:
+                # Part of the device-code block: only explain the flow while a
+                # code is actually on screen, so the text disappears after a
+                # successful login instead of sitting there forever.
                 ui.label(_("webui", "login", "device_code_hint")).classes(
                     "text-xs leading-relaxed"
+                ).bind_visibility_from(
+                    self, "_device_code", backward=lambda code: bool(code)
                 )
             with ui.row().classes("gap-4 items-start"):
                 ui.label(_("gui", "login", "labels")).classes(
