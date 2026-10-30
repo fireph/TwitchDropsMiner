@@ -48,7 +48,7 @@ class LoginFormAdapter:
         return LoginData("", "", "")
 
     async def ask_enter_code(self, page_url: "URL", user_code: str) -> None:
-        """Show the activation code and wait for the user to click login."""
+        """Show the activation code and start waiting for Twitch's decision."""
         self.user_code = user_code
         # Twitch returns the bare verification URL; the code has to travel as a
         # query parameter so the activation page can prefill it.
@@ -60,6 +60,10 @@ class LoginFormAdapter:
         self._manager.print(f"{_('webui', 'login', 'device_code')}: {user_code}")
         self._manager.print(str(self.page_url))
         self._manager.grab_attention(sound=False)
+        if not self.browser_login_enabled:
+            # The code and activation link are already on screen, and the user
+            # may open the page in any browser, so polling can start right away.
+            return
         self._manager.print(_("gui", "login", "request"))
         await self.wait_for_login_press()
 

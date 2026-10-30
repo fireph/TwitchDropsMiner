@@ -171,8 +171,20 @@ class LoginSection:
                 ui.label().classes(
                     "text-xl font-mono font-bold tracking-widest"
                 ).bind_text_from(self, "_device_code")
-                ui.label().classes("text-xs text-grey-6 break-all").bind_text_from(
-                    self, "_device_url"
+                ui.html("", sanitize=False).classes(
+                    "text-xs break-all"
+                ).bind_content_from(
+                    self,
+                    "_device_url",
+                    backward=lambda url: (
+                        '<a href="'
+                        + html.escape(url, quote=True)
+                        + '" target="_blank" rel="noopener noreferrer">'
+                        + html.escape(url)
+                        + "</a>"
+                    )
+                    if url
+                    else "",
                 )
 
     async def _open_login_popup(self) -> None:

@@ -80,16 +80,11 @@ def test_ask_enter_code_shows_the_code_and_prefills_the_url(monkeypatch) -> None
     manager = _Manager()
     adapter = LoginFormAdapter(manager)
 
-    async def run() -> None:
-        task = asyncio.create_task(
-            adapter.ask_enter_code(URL("https://www.twitch.tv/activate"), "ABCDEFGH")
-        )
-        # Let ask_enter_code reach wait_for_login_press before confirming.
-        await asyncio.sleep(0)
-        adapter.confirm()
-        await task
-
-    asyncio.run(run())
+    # Polling starts without waiting for a button press: the code and the
+    # activation link are already on screen.
+    asyncio.run(
+        adapter.ask_enter_code(URL("https://www.twitch.tv/activate"), "ABCDEFGH")
+    )
 
     assert adapter.user_code == "ABCDEFGH"
     assert str(adapter.page_url) == (
@@ -107,17 +102,11 @@ def test_ask_enter_code_keeps_existing_query_parameters(monkeypatch) -> None:
     manager = _Manager()
     adapter = LoginFormAdapter(manager)
 
-    async def run() -> None:
-        task = asyncio.create_task(
-            adapter.ask_enter_code(
-                URL("https://www.twitch.tv/activate?locale=de"), "ABCDEFGH"
-            )
+    asyncio.run(
+        adapter.ask_enter_code(
+            URL("https://www.twitch.tv/activate?locale=de"), "ABCDEFGH"
         )
-        await asyncio.sleep(0)
-        adapter.confirm()
-        await task
-
-    asyncio.run(run())
+    )
     assert str(adapter.page_url) == (
         "https://www.twitch.tv/activate?locale=de&device-code=ABCDEFGH"
     )
