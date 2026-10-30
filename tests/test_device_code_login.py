@@ -7,6 +7,7 @@ import asyncio
 import pytest
 from yarl import URL
 
+import webui.translations  # noqa: F401  (merges the fork's strings)
 from constants import ClientType
 from webui import login_mode
 from webui.adapters.login_form import LoginFormAdapter
