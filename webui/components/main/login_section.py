@@ -7,6 +7,7 @@ from nicegui import app, ui
 
 from translate import _
 from webui.html_utils import close_popup_js, popup_js
+from webui.privacy import display_user_id
 
 if TYPE_CHECKING:
     from webui.manager import WebUIManager
@@ -19,6 +20,8 @@ class LoginSection:
         self._manager = manager
         self._login_state: str = ""
         self._user_str: str = "-"
+        self._user_id: int | None = None
+        self._login_text: str = "\n-"
         self._btn_enabled: bool = True
         self._popup_maybe_open: bool = False
         self._browser_view_url = ""
@@ -28,13 +31,31 @@ class LoginSection:
 
     def update(self, status: str, user_id: int | None) -> None:
         self._login_state = self._key_for_status(status)
-        self._user_str = str(user_id) if user_id is not None else "-"
+        self._user_id = user_id
+        self._user_str = self._format_user_id()
+        self._refresh_login_text()
         self._btn_enabled = True
         if self._popup_maybe_open and self._login_state == "logged_in":
             self._close_login_popup()
         if self._login_state == "logged_in":
             for dialog in self._browser_dialogs:
                 dialog.close()
+
+    def refresh_user_id(self) -> None:
+        """Re-render the id after the privacy setting changed."""
+        self._user_str = self._format_user_id()
+        self._refresh_login_text()
+
+    def _format_user_id(self) -> str:
+        mode = getattr(self._manager._twitch.settings, "user_id_display", "full")
+        return display_user_id(self._user_id, mode)
+
+    def _refresh_login_text(self) -> None:
+        self._login_text = (
+            _("gui", "login", self._login_state) + "\n" + self._user_str
+            if self._login_state in _LOGIN_KEYS
+            else "\n-"
+        )
 
     def update_browser(
         self,
@@ -120,15 +141,7 @@ class LoginSection:
                 )
                 ui.label().classes(
                     "text-xs whitespace-pre leading-relaxed"
-                ).bind_text_from(
-                    self,
-                    "_login_state",
-                    backward=lambda s: (
-                        _("gui", "login", s) + "\n" + self._user_str
-                        if s in _LOGIN_KEYS
-                        else "\n-"
-                    ),
-                )
+                ).bind_text_from(self, "_login_text")
             ui.button(
                 on_click=lambda: self._on_btn_click(browser_dialog),
             ).props("dense").classes("text-xs").bind_text_from(
