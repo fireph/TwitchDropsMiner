@@ -60,7 +60,7 @@ class NotificationSection:
             )
             ui.link(
                 _("webui", "settings", "notifications", "docs"),
-                "https://github.com/caronc/apprise/wiki",
+                "https://appriseit.com/services/?f=popular",
                 new_tab=True,
             ).classes("text-xs")
 

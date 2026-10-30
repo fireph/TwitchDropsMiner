@@ -93,9 +93,14 @@ if UI_BACKEND == "nicegui":
     ]
     # Apprise discovers its notification plugins by scanning apprise/plugins at
     # runtime, so static analysis alone would bundle the core without them.
-    from PyInstaller.utils.hooks import collect_submodules
+    # A frozen one-file bundle has no such directory on disk, so ship the
+    # plugin sources as data for the scan to find alongside the modules.
+    from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
     hiddenimports.extend(collect_submodules("apprise"))
+    datas += collect_data_files(
+        "apprise", subdir="plugins", include_py_files=True
+    )
 else:
     hiddenimports.append("PIL._tkinter_finder")
 
