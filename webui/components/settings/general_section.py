@@ -115,6 +115,10 @@ class GeneralSection:
                     f"target=#{proxy_input.html_id} delay=400"
                 )
                 proxy_tooltip.bind_text_from(self, "_proxy_text")
+                # No bubble when there is nothing to reveal yet.
+                proxy_tooltip.bind_visibility_from(
+                    self, "_proxy_text", lambda value: bool(value)
+                )
 
             with ui.card().props("flat bordered").classes("w-full q-pa-sm"):
                 ui.label(_("gui", "settings", "advanced", "name")).classes(
