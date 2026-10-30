@@ -162,6 +162,12 @@ class GeneralSection:
                     .classes("w-full text-xs")
                     .props("dense readonly")
                 )
+                # The field stays masked; hovering it reveals the key without
+                # leaving it on screen, mirroring the notification targets.
+                api_key_tooltip = ui.tooltip("").props(
+                    f"target=#{api_key_input.html_id} delay=400"
+                )
+                api_key_tooltip.bind_text_from(api_key_input, "value")
                 with ui.row().classes("items-center gap-1"):
                     ui.button(
                         _("webui", "settings", "api", "regenerate"),
