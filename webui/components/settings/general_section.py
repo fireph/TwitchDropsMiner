@@ -154,9 +154,9 @@ class GeneralSection:
                     "text-xs text-grey"
                 )
                 api_key_input = (
-                    ui.input(value=load_api_key())
+                    ui.input(value=load_api_key(), password=True)
                     .classes("w-full text-xs")
-                    .props("dense readonly")
+                    .props("dense readonly password-toggle-button")
                 )
                 with ui.row().classes("items-center gap-1"):
                     ui.button(
