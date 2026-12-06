@@ -22,9 +22,9 @@ if __name__ == "__main__":
     import warnings
     import traceback
 
-    import truststore
+    from ssl_setup import inject_truststore
 
-    truststore.inject_into_ssl()
+    inject_truststore()
 
     from translate import _
 
