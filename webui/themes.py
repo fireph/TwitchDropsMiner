@@ -159,5 +159,19 @@ def apply(theme: Theme) -> None:
         .q-toggle__inner--truthy {{
             color: {theme.text} !important;
         }}
+        /* Inventory cards are raw HTML, so they miss the ui.card defaults.
+           Paint them from the palette explicitly; the legacy slate utilities
+           carry a blue cast that clashes with the neutral dark/OLED themes. */
+        .tdm-inventory-campaign {{
+            background-color: {theme.surface} !important;
+            border: 1px solid {theme.border};
+        }}
+        .tdm-inventory-drop {{
+            background-color: {theme.page} !important;
+            border: 1px solid {theme.border};
+        }}
+        .tdm-inventory-divider {{
+            background-color: {theme.border} !important;
+        }}
         """
     )
