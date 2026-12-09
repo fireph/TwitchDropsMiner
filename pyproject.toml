@@ -17,6 +17,7 @@ tkinter = [
 ]
 nicegui = [
     "nicegui>=3.11.1,<4.0.0",
+    "apprise>=1.9",
     "pwdlib[argon2]",
     "pyjwt",
     "slowapi",
