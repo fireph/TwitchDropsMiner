@@ -8,6 +8,7 @@ from yarl import URL
 from translate import _
 from constants import PriorityMode, State
 from webui.html_utils import request_notification_permission_js
+from webui.privacy import is_valid_user_id_display
 
 if TYPE_CHECKING:
     from webui.manager import WebUIManager
@@ -57,6 +58,18 @@ class GeneralSection:
 
                 with ui.row().classes("items-center gap-2 text-xs"):
                     ui.label(
+                        _("webui", "settings", "general", "user_id_display")
+                    ).classes("flex-1")
+                ui.select(
+                    options=GeneralSection._user_id_display_options(),
+                    value=settings.user_id_display,
+                    on_change=lambda e: self._on_user_id_display_change(e.value),
+                ).classes("w-full text-xs").props("dense").bind_value_from(
+                    settings, "user_id_display"
+                )
+
+                with ui.row().classes("items-center gap-2 text-xs"):
+                    ui.label(
                         _("gui", "settings", "general", "tray_notifications")
                     ).classes("flex-1")
                     ui.switch(
@@ -79,17 +92,32 @@ class GeneralSection:
                 )
 
                 ui.label(_("gui", "settings", "general", "proxy")).classes("text-xs")
-                ui.input(
-                    value=str(settings.proxy) if settings.proxy else "",
-                    placeholder="http://username:password@address:port",
-                    on_change=lambda e: self._on_proxy_change(e.value),
-                    validation=lambda v: (
-                        _("webui", "settings", "general", "invalid_proxy")
-                        if not GeneralSection._proxy_is_valid(v)
-                        else None
-                    ),
-                ).classes("w-full text-xs").props("dense").bind_value_from(
-                    self, "_proxy_text"
+                proxy_input = (
+                    ui.input(
+                        value=str(settings.proxy) if settings.proxy else "",
+                        placeholder="http://username:password@address:port",
+                        password=True,
+                        password_toggle_button=True,
+                        on_change=lambda e: self._on_proxy_change(e.value),
+                        validation=lambda v: (
+                            _("webui", "settings", "general", "invalid_proxy")
+                            if not GeneralSection._proxy_is_valid(v)
+                            else None
+                        ),
+                    )
+                    .classes("w-full text-xs")
+                    .props("dense")
+                    .bind_value_from(self, "_proxy_text")
+                )
+                # Masked by default; hovering the field reveals the saved URL
+                # so proxy credentials are not left on screen.
+                proxy_tooltip = ui.tooltip("").props(
+                    f"target=#{proxy_input.html_id} delay=400"
+                )
+                proxy_tooltip.bind_text_from(self, "_proxy_text")
+                # No bubble when there is nothing to reveal yet.
+                proxy_tooltip.bind_visibility_from(
+                    self, "_proxy_text", lambda value: bool(value)
                 )
 
             with ui.card().props("flat bordered").classes("w-full q-pa-sm"):
@@ -172,6 +200,12 @@ class GeneralSection:
                 with client:
                     ui.run_javascript(request_notification_permission_js())
 
+    def _on_user_id_display_change(self, value: str) -> None:
+        if not is_valid_user_id_display(value):
+            return
+        GeneralSection._set_and_save(self._settings, "user_id_display", value)
+        self._manager.main_panel.refresh_login_user()
+
     @staticmethod
     def _set_and_save(settings, name: str, value) -> None:
         setattr(settings, name, value)
@@ -187,6 +221,14 @@ class GeneralSection:
         except Exception:
             return False
         return url.host is not None and url.port is not None
+
+    @staticmethod
+    def _user_id_display_options() -> dict:
+        return {
+            "full": _("webui", "settings", "general", "user_id_full"),
+            "partial": _("webui", "settings", "general", "user_id_partial"),
+            "hidden": _("webui", "settings", "general", "user_id_hidden"),
+        }
 
     @staticmethod
     def _priority_mode_options() -> dict:

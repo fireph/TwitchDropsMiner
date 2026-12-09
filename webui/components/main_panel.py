@@ -69,6 +69,9 @@ class MainPanel(BasePanel):
     def update_login(self, status: str, user_id: int | None) -> None:
         self._login_section.update(status, user_id)
 
+    def refresh_login_user(self) -> None:
+        self._login_section.refresh_user_id()
+
     def update_browser_login(
         self,
         *,
