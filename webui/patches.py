@@ -60,10 +60,17 @@ setattr(
 if browser_login_enabled():
     import twitch as _twitch
 
-    async def _android_browser_login(self) -> str:
-        return await self._twitch.gui.login.ask_browser_login()
+    from webui.browser_login import first_to_complete
 
-    _twitch._AuthState._oauth_login = _android_browser_login
+    _upstream_browser_login = _twitch._AuthState._browser_login
+
+    async def _android_browser_login(self) -> str:
+        return await self._twitch.gui.login.ask_browser_login(
+            lambda: _upstream_browser_login(self)
+        )
+
+    _twitch._AuthState._browser_login = _android_browser_login
+    _twitch.first_to_complete = first_to_complete
 elif device_code_login():
     # Twitch's /oauth2/device endpoint rejects the ANDROID_APP client id and
     # the resulting token is bound to the client that requested it, so the
@@ -71,6 +78,8 @@ elif device_code_login():
     # runs when the device-code flow was explicitly selected; the default
     # client type remains ANDROID_APP.
     import twitch as _twitch
+
+    _twitch._AuthState._browser_login = _twitch._AuthState._oauth_login
 
     _upstream_twitch_init = _twitch.Twitch.__init__
 
