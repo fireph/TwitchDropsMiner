@@ -15,6 +15,8 @@ from webui.notifications import (
     DISCORD_EMBED_COLOR,
     EVENT_KEYS,
     NotificationDispatcher,
+    _apply_embed_thumbnail,
+    _embed_thumbnail,
     apply_embed_color,
     normalize_discord_url,
     prepare_discord_target,
@@ -40,6 +42,7 @@ class _FakeApprise:
         self.delivered = delivered
         self.added: list[str] = []
         self.sent: list[tuple[str | None, str | None]] = []
+        self.thumbnails: list[str] = []
 
     def add(self, url: str) -> bool:
         if not self.accept or "invalid" in url:
@@ -49,6 +52,7 @@ class _FakeApprise:
 
     def notify(self, body: str | None = None, title: str | None = None) -> bool:
         self.sent.append((title, body))
+        self.thumbnails.append(_embed_thumbnail.get())
         return self.delivered
 
 
@@ -152,7 +156,7 @@ def test_send_runs_delivery_on_a_named_daemon_thread(
     assert len(started) == 1
     target, args, name = started[0]
     assert name == "tdm-notification"
-    assert args == ("Drop", "body")
+    assert args == ("Drop", "body", "")
     assert target == dispatcher._deliver_and_log
 
 
@@ -160,18 +164,30 @@ def test_send_block_delivers_inline(
     dispatcher: NotificationDispatcher, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _bind(dispatcher, apprise_urls=["ntfy://a"])
-    delivered: list[tuple[str, str]] = []
+    delivered: list[tuple[str, str, str]] = []
     monkeypatch.setattr(
         dispatcher,
         "deliver",
-        lambda title, body: delivered.append((title, body)) or (True, "ok"),
+        lambda title, body, *, thumbnail_url="": delivered.append(
+            (title, body, thumbnail_url)
+        )
+        or (True, "ok"),
     )
     monkeypatch.setattr(
         "webui.notifications._start_daemon",
         lambda *a, **k: pytest.fail("block=True must not spawn a thread"),
     )
-    assert dispatcher.send("shutdown", "Stopping", "bye", block=True) is True
-    assert delivered == [("Stopping", "bye")]
+    assert (
+        dispatcher.send(
+            "shutdown",
+            "Stopping",
+            "bye",
+            thumbnail_url="https://img/thumb.png",
+            block=True,
+        )
+        is True
+    )
+    assert delivered == [("Stopping", "bye", "https://img/thumb.png")]
 
 
 def test_notification_name_prefixes_the_title(
@@ -283,6 +299,40 @@ def test_deliver_adds_every_url_and_notifies(
     assert "2 target" in detail
     assert module.instances[0].added == ["ntfy://a", "tgram://b/c"]
     assert module.instances[0].sent == [("Title", "Body")]
+
+
+def test_deliver_passes_the_thumbnail_to_apprise_and_clears_it(
+    dispatcher: NotificationDispatcher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _bind(dispatcher, apprise_urls=["ntfy://a"])
+    module = _fake_apprise(monkeypatch)
+    ok, _detail = dispatcher.deliver(
+        "Title", "Body", thumbnail_url="https://img/thumb.png"
+    )
+    assert ok is True
+    assert module.instances[0].thumbnails == ["https://img/thumb.png"]
+    # The next delivery must not inherit the previous image.
+    assert _embed_thumbnail.get() == ""
+
+
+def test_apply_embed_thumbnail_adds_the_top_right_image() -> None:
+    payload = {
+        "embeds": [
+            {
+                "title": "Title",
+                "fields": [{"name": "Game", "value": "Hades II"}],
+            }
+        ]
+    }
+    _apply_embed_thumbnail(payload, "https://img/thumb.png")
+    assert payload["embeds"][0]["thumbnail"] == {"url": "https://img/thumb.png"}
+    assert payload["embeds"][0]["fields"]  # fields survive
+
+
+def test_apply_embed_thumbnail_is_a_noop_without_embeds() -> None:
+    for payload in ({}, {"content": "hi"}, {"embeds": []}, None):
+        _apply_embed_thumbnail(payload, "https://img/thumb.png")
+    assert True
 
 
 def test_deliver_applies_discord_defaults_to_saved_targets(
@@ -458,27 +508,51 @@ def test_claim_wrapper_notifies_on_campaign_completion(
 
     patches = _load_patches()
 
-    campaign = SimpleNamespace(name="Hades II", finished=False)
+    campaign = SimpleNamespace(
+        name="Hades II",
+        finished=False,
+        image_url="https://img/box.jpg",
+    )
 
     async def _fake_claim(self) -> bool:
         campaign.finished = True
         return True
 
-    sent: list[tuple[str, str, str]] = []
+    sent: list[tuple[tuple, dict]] = []
     monkeypatch.setattr(patches, "_original_timed_drop_claim", _fake_claim)
     monkeypatch.setattr(
         notifications_module.notifications,
         "send",
-        lambda *args, **kwargs: sent.append(args),
+        lambda *args, **kwargs: sent.append((args, kwargs)),
     )
     assert asyncio.run(patches._timed_drop_claim(SimpleNamespace(campaign=campaign)))
     assert sent == [
         (
-            "campaign_complete",
-            "Campaign completed",
-            "Hades II is now fully claimed.",
+            (
+                "campaign_complete",
+                "Campaign completed",
+                "Hades II is now fully claimed.",
+            ),
+            {"thumbnail_url": "https://img/box.jpg"},
         )
     ]
+
+
+def test_claim_wrapper_exposes_the_drop_only_while_claiming(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    patches = _load_patches()
+    drop = SimpleNamespace(campaign=SimpleNamespace(name="Hades II", finished=False))
+    seen: list[object] = []
+
+    async def _fake_claim(self) -> bool:  # type: ignore[no-untyped-def]
+        seen.append(patches.current_drop.get())
+        return True
+
+    monkeypatch.setattr(patches, "_original_timed_drop_claim", _fake_claim)
+    assert asyncio.run(patches._timed_drop_claim(drop)) is True
+    assert seen == [drop]
+    assert patches.current_drop.get() is None
 
 
 def test_claim_wrapper_stays_quiet_when_already_finished(
@@ -502,6 +576,28 @@ def test_claim_wrapper_stays_quiet_when_already_finished(
     )
     assert asyncio.run(patches._timed_drop_claim(SimpleNamespace(campaign=campaign)))
     assert sent == []
+
+
+def test_stream_lookup_remembers_the_streamer_avatar() -> None:
+    patches = _load_patches()
+
+    class _Settings:
+        available_drops_check = False
+
+    channel = SimpleNamespace(
+        id=987654321,
+        _twitch=SimpleNamespace(settings=_Settings()),
+    )
+    data = {
+        "profileImageURL": "https://img/pfp-300x300.png",
+        "stream": {"id": 123, "viewersCount": 12},
+        "broadcastSettings": {"game": None, "title": "hi"},
+    }
+    patches._channel.Stream.from_get_stream(channel, data)
+    assert (
+        patches.channel_profile_image(channel)
+        == "https://img/pfp-300x300.png"
+    )
 
 
 def test_claim_wrapper_skips_already_claimed_drop(

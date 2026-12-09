@@ -16,6 +16,7 @@ the miner's main loop. Failures are logged and swallowed for the same reason.
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import threading
 import urllib.parse
@@ -106,6 +107,47 @@ def apply_embed_color(hex_color: str) -> None:
         return f"#{digits.lower()}"
 
     NotifyDiscord.color = color  # type: ignore[method-assign]
+
+
+# Per-message Discord thumbnail. Apprise has no URL argument for an arbitrary
+# embed image, and a full template would disable the ``##`` fields. Delivery
+# sets this context variable, and the patched send below copies it into the
+# embed that Apprise already built. Apprise dispatches plugins on a worker
+# thread, but copies the caller's context, so a ContextVar travels with the
+# message while concurrent deliveries stay isolated.
+_embed_thumbnail: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "discord_embed_thumbnail", default=""
+)
+_thumbnail_hook_installed = False
+
+
+def _apply_embed_thumbnail(payload: Any, thumbnail: str) -> None:
+    """Add *thumbnail* to the first embed in a Discord *payload*, if any."""
+    embeds = payload.get("embeds") if isinstance(payload, dict) else None
+    if not thumbnail or not isinstance(embeds, list) or not embeds:
+        return
+    embed = embeds[0]
+    if isinstance(embed, dict):
+        embed.setdefault("thumbnail", {"url": thumbnail})
+
+
+def apply_embed_thumbnail_hook() -> None:
+    """Teach Apprise's Discord plugin to add one thumbnail per delivery."""
+    global _thumbnail_hook_installed
+    if _thumbnail_hook_installed:
+        return
+    try:
+        from apprise.plugins.discord import NotifyDiscord  # type: ignore
+    except Exception:
+        return
+    original_send = NotifyDiscord._send
+
+    def _send_with_thumbnail(self, payload, *args, **kwargs):
+        _apply_embed_thumbnail(payload, _embed_thumbnail.get())
+        return original_send(self, payload, *args, **kwargs)
+
+    NotifyDiscord._send = _send_with_thumbnail  # type: ignore[method-assign]
+    _thumbnail_hook_installed = True
 
 
 def redact_url(url: str) -> str:
@@ -328,24 +370,31 @@ class NotificationDispatcher:
     # -- delivery ------------------------------------------------------
 
     def send(
-        self, event: str, title: str, body: str, *, block: bool = False
+        self,
+        event: str,
+        title: str,
+        body: str,
+        *,
+        thumbnail_url: str = "",
+        block: bool = False,
     ) -> bool:
         """
         Queue *title*/*body* for *event* and return whether it was dispatched.
 
-        Runs on a daemon thread by default. ``block=True`` delivers inline,
-        which the shutdown path uses because a daemon thread would be killed
-        with the process before it could finish.
+        ``thumbnail_url`` is shown in the top-right corner of Discord embeds;
+        other Apprise services ignore it. Runs on a daemon thread by default.
+        ``block=True`` delivers inline, which the shutdown path uses because a
+        daemon thread would be killed with the process before it could finish.
         """
         if not self.enabled_for(event) or not self.configured():
             return False
         title = self._titled(title)
         if block:
-            self._deliver_and_log(title, body)
+            self._deliver_and_log(title, body, thumbnail_url)
         else:
             _start_daemon(
                 self._deliver_and_log,
-                args=(title, body),
+                args=(title, body, thumbnail_url),
                 name="tdm-notification",
             )
         return True
@@ -354,8 +403,10 @@ class NotificationDispatcher:
         name = self.name()
         return f"[{name}] {title}" if name else title
 
-    def _deliver_and_log(self, title: str, body: str) -> bool:
-        ok, detail = self.deliver(title, body)
+    def _deliver_and_log(
+        self, title: str, body: str, thumbnail_url: str = ""
+    ) -> bool:
+        ok, detail = self.deliver(title, body, thumbnail_url=thumbnail_url)
         if not ok:
             logger.warning("Notification delivery failed: %s", detail)
         return ok
@@ -364,6 +415,8 @@ class NotificationDispatcher:
         self,
         title: str,
         body: str,
+        *,
+        thumbnail_url: str = "",
     ) -> tuple[bool, str]:
         """
         Send one message synchronously and report (ok, detail).
@@ -387,6 +440,9 @@ class NotificationDispatcher:
         # Apprise has no URL argument for the embed accent; patch it before
         # the targets are added so every Discord message uses the same colour.
         apply_embed_color(DISCORD_EMBED_COLOR)
+        # Per-message thumbnails ride on a context variable because Apprise
+        # has no URL argument for an arbitrary image.
+        apply_embed_thumbnail_hook()
         try:
             client = apprise.Apprise()
         except Exception as exc:  # a bad plugin must not reach the caller
@@ -402,10 +458,13 @@ class NotificationDispatcher:
             logger.warning("Ignoring invalid Apprise URL: %s", redact_url(url))
         if not added:
             return False, "None of the configured Apprise URLs are valid."
+        token = _embed_thumbnail.set(str(thumbnail_url or ""))
         try:
             delivered = client.notify(body=body, title=title)
         except Exception as exc:  # a transport must never reach the caller
             return False, f"{type(exc).__name__}: {exc}"
+        finally:
+            _embed_thumbnail.reset(token)
         if delivered:
             return True, f"Delivered to {added} target(s)."
         return False, "Apprise could not deliver to any target."

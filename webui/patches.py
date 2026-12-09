@@ -7,9 +7,12 @@ fork keeps its diff against upstream minimal.
 
 from __future__ import annotations
 
+import contextvars
 import json
 import os
+from typing import Any
 
+import channel as _channel
 import settings as _settings
 import inventory as _inventory
 import twitch as _twitch
@@ -71,6 +74,12 @@ setattr(
 _settings.default_settings["apprise_urls"] = []  # type: ignore[typeddict-unknown-key]
 _settings.default_settings["notification_name"] = ""  # type: ignore[typeddict-unknown-key]
 _settings.default_settings["discord_bot_name"] = DISCORD_DEFAULT_BOT_NAME  # type: ignore[typeddict-unknown-key]
+
+# The claim wrapper below records the drop currently being claimed. The tray
+# notification runs inside that claim, so it can attach the reward image.
+current_drop: contextvars.ContextVar[Any] = contextvars.ContextVar(
+    "tdm_current_drop", default=None
+)
 
 for _event in (
     "drop_claimed",
@@ -149,7 +158,11 @@ async def _timed_drop_claim(self):  # type: ignore[no-untyped-def]
         return True
     campaign = getattr(self, "campaign", None)
     finished_before = bool(getattr(campaign, "finished", False))
-    claimed = await _original_timed_drop_claim(self)
+    token = current_drop.set(self)
+    try:
+        claimed = await _original_timed_drop_claim(self)
+    finally:
+        current_drop.reset(token)
     if claimed and key is not None:
         _remember_claimed_drop(key)
     if (
@@ -166,6 +179,7 @@ async def _timed_drop_claim(self):  # type: ignore[no-untyped-def]
                 "Campaign completed",
                 f"{getattr(campaign, 'name', 'Unknown campaign')} "
                 "is now fully claimed.",
+                thumbnail_url=str(getattr(campaign, "image_url", "") or ""),
             )
         except Exception:
             # A notification failure must never break the claim path.
@@ -193,6 +207,50 @@ async def _process_notifications(self, user_id, message):  # type: ignore[no-unt
 
 
 _twitch.Twitch.process_notifications = _process_notifications  # type: ignore[method-assign]
+
+
+# ---------------------------------------------------------------------------
+# Streamer avatars for channel-switch notifications
+#
+# The stream lookup already returns ``profileImageURL``; keep it keyed by
+# channel id so the switch notification can show the streamer's picture in the
+# embed's top-right corner without another request.
+# ---------------------------------------------------------------------------
+
+_channel_profile_images: dict[int, str] = {}
+
+
+def channel_profile_image(channel: object) -> str:
+    """Best-known Twitch profile image for *channel*, or an empty string."""
+    return _channel_profile_images.get(int(getattr(channel, "id", 0)), "")
+
+
+_original_from_get_stream = _channel.Stream.from_get_stream.__func__
+
+
+def _from_get_stream_capture(cls, channel, channel_data):  # type: ignore[no-untyped-def]
+    url = (channel_data or {}).get("profileImageURL")
+    if url:
+        _channel_profile_images[int(channel.id)] = str(url)
+    return _original_from_get_stream(cls, channel, channel_data)
+
+
+_channel.Stream.from_get_stream = classmethod(_from_get_stream_capture)
+
+
+_original_from_directory = _channel.Channel.from_directory.__func__
+
+
+def _from_directory_capture(cls, twitch, data, **kwargs):  # type: ignore[no-untyped-def]
+    channel = _original_from_directory(cls, twitch, data, **kwargs)
+    broadcaster = (data or {}).get("broadcaster") or {}
+    url = broadcaster.get("profileImageURL")
+    if url:
+        _channel_profile_images[int(channel.id)] = str(url)
+    return channel
+
+
+_channel.Channel.from_directory = classmethod(_from_directory_capture)
 
 
 if os.environ.get("WEBUI_TWITCH_LOGIN", "android-browser") == "android-browser":

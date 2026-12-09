@@ -40,10 +40,17 @@ class ChannelListAdapter:
         self._last_notified_channel = channel.name
         game = getattr(channel, "game", None)
         game_name = getattr(game, "name", None) or "unknown game"
+        try:
+            from webui.patches import channel_profile_image
+
+            thumbnail = channel_profile_image(channel)
+        except Exception:
+            thumbnail = ""
         notifications.send(
             "channel_switch",
             "Watching channel changed",
             f"Now watching {channel.name} ({game_name}).",
+            thumbnail_url=thumbnail,
         )
 
     def get_selection(self) -> "Channel | None":

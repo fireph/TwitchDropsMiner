@@ -36,7 +36,19 @@ class TrayIconAdapter:
         # Outbound delivery is independent of the browser preference: a
         # headless container has no browser open, which is exactly where these
         # matter. The miner only reaches this path when a drop is claimed.
-        notifications.send("drop_claimed", title or "Twitch Drops Miner", message)
+        thumbnail = ""
+        drop = self._current_claim_drop()
+        for benefit in getattr(drop, "benefits", None) or ():
+            url = getattr(benefit, "image_url", "")
+            if url:
+                thumbnail = str(url)
+                break
+        notifications.send(
+            "drop_claimed",
+            title or "Twitch Drops Miner",
+            message,
+            thumbnail_url=thumbnail,
+        )
         if not self._manager._twitch.settings.tray_notifications:
             return
         text = f"{title}: {message}" if title else message
@@ -46,3 +58,12 @@ class TrayIconAdapter:
             with client:
                 ui.notify(text, timeout=duration * 1000)
                 ui.run_javascript(js)
+
+    def _current_claim_drop(self):
+        # Imported lazily: webui.patches loads this module's siblings during
+        # startup, and only the claim path needs the drop object.
+        try:
+            from webui.patches import current_drop
+        except Exception:
+            return None
+        return current_drop.get()
