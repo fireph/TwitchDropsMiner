@@ -190,7 +190,7 @@ The WebUI host, port, and authentication are configured via environment variable
 
 - **WEBUI_AUTH**: Enable login authentication (default: `0`)
   - `1` - Require username/password to access the WebUI
-  - `0` - No authentication (auth system is completely disabled)
+  - `0` - No login (API endpoints still require the API key)
 
 - **SECURE_CONNECTION**: Enable HTTPS (default: `0`)
   - `1` - Serve the WebUI over HTTPS using TLS certificates
@@ -242,7 +242,22 @@ When enabled, the WebUI requires a login before accessing the dashboard:
 - A logout button appears in the header bar when auth is enabled
 - Sessions last 30 days via an httponly cookie
 
-Authentication is disabled by default (`WEBUI_AUTH=0`). The entire auth system is skipped — no middleware, no login page, no database is created.
+Authentication is disabled by default (`WEBUI_AUTH=0`). The login system is then skipped — no login page and no auth database is created — but the API-key middleware still guards the API endpoints (see below).
+
+### API key
+
+API endpoints (every route except `/health`) require an API key, independently of `WEBUI_AUTH`:
+
+- The key is generated on first use and stored in `config/webui_api_key`
+- View, copy, or regenerate it in **Settings → API key**
+- Send it as an `X-API-Key` header, or as `Authorization: Bearer <key>`
+- Regenerating replaces the key immediately; clients using the old key are rejected
+
+```bash
+curl -H "X-API-Key: $(cat config/webui_api_key)" http://localhost:5800/status
+```
+
+`/health` stays unauthenticated so container HEALTHCHECKs keep working without credentials.
 
 ## Troubleshooting
 

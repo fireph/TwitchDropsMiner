@@ -15,6 +15,7 @@ from slowapi.util import get_remote_address
 
 from constants import CONFIG_PATH
 from translate import _
+from webui.api_key import check_api_key, extract_api_key, is_protected
 
 
 class AuthManager:
@@ -25,13 +26,16 @@ class AuthManager:
     _DB_PATH = CONFIG_PATH / "webui_auth.db"
 
     def __init__(self):
+        # API-key enforcement is independent of the browser login, so the
+        # middleware is installed even when WEBUI_AUTH is disabled.
+        self._setup_middleware()
         if not AuthManager.AUTH_ENABLED:
             return
         self._ph = PasswordHash.recommended()
         self._limiter = Limiter(key_func=get_remote_address)
         self._db = self._init_db()
         self._secret = self._init_jwt_secret()
-        self._setup()
+        self._setup_auth()
 
     def _init_db(self):
         CONFIG_PATH.mkdir(parents=True, exist_ok=True)
@@ -106,7 +110,34 @@ class AuthManager:
     def logout_js():
         return "fetch('/auth/logout',{method:'POST'}).then(()=>location.href='/login')"
 
-    def _setup(self):
+    def _setup_middleware(self):
+        @app.middleware("http")
+        async def auth_middleware(request, call_next):
+            if self._request_allowed(request):
+                return await call_next(request)
+            return self._unauthorized(request)
+
+    def _request_allowed(self, request: Request) -> bool:
+        path = request.url.path
+        if any(path == p or path.startswith(p + "/") for p in self._UNPROTECTED):
+            return True
+        if AuthManager.AUTH_ENABLED and self._valid_jwt(
+            request.cookies.get(self._COOKIE, "")
+        ):
+            return True
+        if is_protected(path):
+            return check_api_key(extract_api_key(request))
+        return not AuthManager.AUTH_ENABLED
+
+    def _unauthorized(self, request: Request):
+        # API clients get a JSON 401 rather than a redirect to the login page.
+        if is_protected(request.url.path):
+            return JSONResponse({"detail": "Unauthorized"}, 401)
+        if AuthManager.AUTH_ENABLED and request.method in ("GET", "HEAD"):
+            return RedirectResponse("/login", 303)
+        return JSONResponse({"detail": "Unauthorized"}, 401)
+
+    def _setup_auth(self):
         app.state.limiter = self._limiter
         app.add_exception_handler(
             RateLimitExceeded,
@@ -114,19 +145,6 @@ class AuthManager:
                 {"detail": "Rate limit exceeded"}, status_code=429
             ),
         )
-
-        @app.middleware("http")
-        async def auth_middleware(request, call_next):
-            path = request.url.path
-            if any(
-                path == p or path.startswith(p + "/") for p in self._UNPROTECTED
-            ) or self._valid_jwt(request.cookies.get(self._COOKIE, "")):
-                return await call_next(request)
-            return (
-                RedirectResponse("/login", 303)
-                if request.method in ("GET", "HEAD")
-                else JSONResponse({"detail": "Unauthorized"}, 401)
-            )
 
         @app.post("/auth/login")
         @self._limiter.limit("5/minute")
