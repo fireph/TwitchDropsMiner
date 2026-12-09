@@ -4,4 +4,3 @@ apprise>=1.9
 pwdlib[argon2]
 PyJWT
 slowapi
-zendriver==0.17.0
