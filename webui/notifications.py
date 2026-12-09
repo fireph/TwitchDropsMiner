@@ -44,8 +44,6 @@ DISCORD_DEFAULT_AVATAR_URL = (
     "appimage/pickaxe.png"
 )
 
-_TRUTHY_VALUES = frozenset({"1", "true", "yes", "on", "y"})
-
 # Apprise derives Discord embed colours from the notification type; this is
 # the fixed accent used instead, so cards match the project's purple.
 DISCORD_EMBED_COLOR = "#7d46ff"
@@ -178,16 +176,29 @@ def _parse_discord_target(
     return webhook_id, token, botname, cleaned
 
 
-def _discord_bool(params: dict[str, str], key: str, default: bool) -> bool:
-    value = params.get(key)
-    if value is None:
-        return default
-    return value.strip().lower() in _TRUTHY_VALUES
-
-
 def is_discord_target(url: str) -> bool:
     """True when *url* is a Discord webhook in either accepted form."""
     return _parse_discord_target(url) is not None
+
+
+def prepare_discord_target(url: str, *, botname: str | None = None) -> str:
+    """
+    Apply the fixed Discord presentation to one configured target.
+
+    The UI exposes only the bot name; embeds, fields and the default avatar
+    are always on and footers are always off. Applying this at delivery time
+    also upgrades targets saved before those defaults existed.
+    """
+    if not is_discord_target(url):
+        return url
+    return normalize_discord_url(
+        url,
+        botname=botname,
+        avatar_url=DISCORD_DEFAULT_AVATAR_URL,
+        embed=True,
+        footer=False,
+        fields=True,
+    )
 
 
 def normalize_discord_url(
@@ -232,27 +243,6 @@ def normalize_discord_url(
     return urllib.parse.urlunsplit(
         ("discord", netloc, path, urllib.parse.urlencode(params), "")
     )
-
-
-def discord_url_settings(url: str) -> dict[str, Any] | None:
-    """
-    Read the editable settings back out of a Discord target.
-
-    Returns ``None`` for non-Discord URLs so the UI can leave the Discord
-    controls untouched while editing other services.
-    """
-    parsed = _parse_discord_target(url)
-    if parsed is None:
-        return None
-    _webhook_id, _token, botname, param_list = parsed
-    params = dict(param_list)
-    return {
-        "botname": botname,
-        "avatar_url": params.get("avatar_url", ""),
-        "embed": params.get("format", "").strip().lower() == "markdown",
-        "footer": _discord_bool(params, "footer", False),
-        "fields": _discord_bool(params, "fields", True),
-    }
 
 
 def validate_urls(urls: Iterable[str] | str) -> tuple[list[str], list[str]]:
@@ -306,6 +296,12 @@ class NotificationDispatcher:
     def urls(self) -> list[str]:
         """Every configured Apprise URL, trimmed and without blanks."""
         return _clean_urls(self._get("apprise_urls", []))
+
+    def bot_name(self) -> str:
+        """Discord display name applied to every Discord target."""
+        return str(
+            self._get("discord_bot_name", DISCORD_DEFAULT_BOT_NAME) or ""
+        ).strip()
 
     def name(self) -> str:
         """Optional name prefixed to outgoing titles.
@@ -375,7 +371,10 @@ class NotificationDispatcher:
         Every URL is attempted independently; Apprise itself keeps going when
         one target rejects the message.
         """
-        targets = self.urls()
+        targets = [
+            prepare_discord_target(url, botname=self.bot_name())
+            for url in self.urls()
+        ]
         if not targets:
             return False, "No Apprise URLs are configured."
         apprise = _apprise_module()

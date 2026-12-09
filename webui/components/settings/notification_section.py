@@ -7,8 +7,8 @@ all arrive as URLs rather than as fields this project has to know about.
 
 Discord gets a small convenience layer: a normal
 ``https://discord.com/api/webhooks/...`` link is converted to the Apprise
-``discord://`` form, and optional controls add the embed, bot name and avatar
-parameters. Other services are stored verbatim.
+``discord://`` form with embeds, fields and the project avatar always on.
+Only the bot name is configurable. Other services are stored verbatim.
 """
 
 from __future__ import annotations
@@ -20,14 +20,11 @@ from nicegui import ui
 
 from translate import _
 from webui.notifications import (
-    DISCORD_DEFAULT_AVATAR_URL,
     DISCORD_DEFAULT_BOT_NAME,
     EVENT_KEYS,
     apprise_available,
-    discord_url_settings,
-    is_discord_target,
-    normalize_discord_url,
     notifications,
+    prepare_discord_target,
     redact_url,
     validate_urls,
 )
@@ -72,16 +69,10 @@ class NotificationSection:
     def _build_draft_url(self, widgets: dict[str, object], raw: str) -> str:
         """Turn *raw* into the Apprise URL the Add/Save button would store."""
         raw = (raw or "").strip()
-        if not raw or not is_discord_target(raw):
+        if not raw:
             return raw
-        return normalize_discord_url(
-            raw,
-            botname=str(self._value(widgets, "bot") or ""),
-            avatar_url=str(self._value(widgets, "avatar") or ""),
-            embed=bool(self._value(widgets, "embed", True)),
-            # No footer control: Discord embeds are kept clean.
-            footer=False,
-            fields=bool(self._value(widgets, "fields", True)),
+        return prepare_discord_target(
+            raw, botname=str(self._value(widgets, "bot") or "")
         )
 
     # ------------------------------------------------------------------
@@ -148,35 +139,22 @@ class NotificationSection:
                 bot_input = (
                     ui.input(
                         label=_("webui", "settings", "notifications", "bot_name"),
-                        value=DISCORD_DEFAULT_BOT_NAME,
+                        value=str(
+                            getattr(
+                                settings,
+                                "discord_bot_name",
+                                DISCORD_DEFAULT_BOT_NAME,
+                            )
+                            or ""
+                        ),
+                        on_change=lambda e: self._save(
+                            "discord_bot_name", (e.value or "").strip()[:64]
+                        ),
                     )
                     .classes("w-full text-xs")
                     .props("dense outlined")
                 )
-                avatar_input = (
-                    ui.input(
-                        label=_("webui", "settings", "notifications", "avatar_url"),
-                        value=DISCORD_DEFAULT_AVATAR_URL,
-                    )
-                    .classes("w-full text-xs")
-                    .props("dense outlined")
-                )
-                with ui.row().classes("items-center gap-4"):
-                    embed_switch = ui.switch(
-                        _("webui", "settings", "notifications", "embed"),
-                        value=True,
-                    ).classes("text-xs")
-                    fields_switch = ui.switch(
-                        _("webui", "settings", "notifications", "fields"),
-                        value=True,
-                    ).classes("text-xs")
-                ui.label(
-                    _("webui", "settings", "notifications", "fields_hint")
-                ).classes("text-xs text-grey-500")
                 widgets["bot"] = bot_input
-                widgets["avatar"] = avatar_input
-                widgets["embed"] = embed_switch
-                widgets["fields"] = fields_switch
 
             widgets["list"] = ui.column().classes("w-full gap-1")
             widgets["status"] = ui.label("").classes(
@@ -275,12 +253,6 @@ class NotificationSection:
         url = urls[index]
         widgets = self._widgets(client)
         self._set_value(widgets, "url", url)
-        options = discord_url_settings(url)
-        if options is not None:
-            self._set_value(widgets, "bot", options["botname"])
-            self._set_value(widgets, "avatar", options["avatar_url"])
-            self._set_value(widgets, "embed", options["embed"])
-            self._set_value(widgets, "fields", options["fields"])
         widgets["editing"] = index
         self._set_editing(widgets, True)
 

@@ -10,12 +10,14 @@ from typing import Any
 import pytest
 
 from webui.notifications import (
+    DISCORD_DEFAULT_AVATAR_URL,
+    DISCORD_DEFAULT_BOT_NAME,
     DISCORD_EMBED_COLOR,
     EVENT_KEYS,
     NotificationDispatcher,
     apply_embed_color,
-    discord_url_settings,
     normalize_discord_url,
+    prepare_discord_target,
     redact_url,
     validate_urls,
 )
@@ -25,6 +27,7 @@ class _FakeSettings:
     def __init__(self, **kwargs: Any) -> None:
         self.apprise_urls: list[str] = []
         self.notification_name = ""
+        self.discord_bot_name = DISCORD_DEFAULT_BOT_NAME
         for key in EVENT_KEYS:
             setattr(self, f"notify_{key}", True)
         for key, value in kwargs.items():
@@ -211,22 +214,20 @@ def test_normalize_discord_url_converts_a_standard_webhook() -> None:
     assert "avatar_url=https%3A%2F%2Fexample.com%2Fa.png" in url
 
 
-def test_discord_url_settings_round_trip() -> None:
-    url = normalize_discord_url(
-        "discord://123/token",
-        botname="My Bot",
-        avatar_url="https://example.com/a.png",
-        embed=True,
-        footer=True,
-        fields=False,
+def test_prepare_discord_target_forces_the_fixed_presentation() -> None:
+    url = prepare_discord_target(
+        "https://discord.com/api/webhooks/123/token", botname="My Bot"
     )
-    assert discord_url_settings(url) == {
-        "botname": "My Bot",
-        "avatar_url": "https://example.com/a.png",
-        "embed": True,
-        "footer": True,
-        "fields": False,
-    }
+    assert url.startswith("discord://My%20Bot@123/token?")
+    assert "format=markdown" in url
+    assert "fields=yes" in url
+    assert "footer=no" in url
+    assert "avatar_url=https%3A%2F%2Fraw.githubusercontent.com" in url
+
+
+def test_prepare_discord_target_uses_the_saved_bot_name() -> None:
+    url = prepare_discord_target("discord://Saved%20Name@123/token")
+    assert url.startswith("discord://Saved%20Name@123/token?")
 
 
 def test_normalize_discord_url_clears_optional_values() -> None:
@@ -245,7 +246,7 @@ def test_normalize_discord_url_clears_optional_values() -> None:
 
 def test_normalize_discord_url_leaves_other_services_alone() -> None:
     assert normalize_discord_url("ntfy://topic", embed=True) == "ntfy://topic"
-    assert discord_url_settings("ntfy://topic") is None
+    assert prepare_discord_target("ntfy://topic") == "ntfy://topic"
 
 
 # -- Discord embed colour --------------------------------------------------
@@ -282,6 +283,24 @@ def test_deliver_adds_every_url_and_notifies(
     assert "2 target" in detail
     assert module.instances[0].added == ["ntfy://a", "tgram://b/c"]
     assert module.instances[0].sent == [("Title", "Body")]
+
+
+def test_deliver_applies_discord_defaults_to_saved_targets(
+    dispatcher: NotificationDispatcher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _bind(
+        dispatcher,
+        apprise_urls=["discord://123/token"],
+        discord_bot_name="My Bot",
+    )
+    module = _fake_apprise(monkeypatch)
+    ok, _detail = dispatcher.deliver("Title", "Body")
+    assert ok is True
+    added = module.instances[0].added[0]
+    assert added.startswith("discord://My%20Bot@123/token?")
+    assert "format=markdown" in added
+    assert "fields=yes" in added
+    assert "footer=no" in added
 
 
 def test_deliver_skips_invalid_urls(
@@ -427,6 +446,7 @@ def test_patches_register_notification_settings() -> None:
     defaults = settings_module.default_settings
     assert defaults["apprise_urls"] == []  # type: ignore[typeddict-item]
     assert defaults["notification_name"] == ""  # type: ignore[typeddict-item]
+    assert defaults["discord_bot_name"] == DISCORD_DEFAULT_BOT_NAME  # type: ignore[typeddict-item]
     for key in EVENT_KEYS:
         assert defaults[f"notify_{key}"] is True  # type: ignore[typeddict-item]
 

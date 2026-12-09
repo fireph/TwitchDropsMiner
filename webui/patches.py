@@ -17,6 +17,7 @@ from constants import CONFIG_PATH as _CONFIG_PATH
 from exceptions import GQLException as _GQLException
 
 import webui.translations  # noqa
+from webui.notifications import DISCORD_DEFAULT_BOT_NAME
 
 _settings.default_settings["priority_link_override"] = False  # type: ignore[typeddict-unknown-key]
 
@@ -69,6 +70,7 @@ setattr(
 
 _settings.default_settings["apprise_urls"] = []  # type: ignore[typeddict-unknown-key]
 _settings.default_settings["notification_name"] = ""  # type: ignore[typeddict-unknown-key]
+_settings.default_settings["discord_bot_name"] = DISCORD_DEFAULT_BOT_NAME  # type: ignore[typeddict-unknown-key]
 
 for _event in (
     "drop_claimed",
