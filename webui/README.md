@@ -154,7 +154,12 @@ the proxy to preserve the public `Host` header and forward WebSocket upgrades.
 Configuration:
 
 - `WEBUI_TWITCH_LOGIN=android-browser` is the default; no environment variable is needed.
-- `WEBUI_TWITCH_LOGIN=device-code` selects the legacy device-code flow instead.
+- `WEBUI_TWITCH_LOGIN=device-code` uses Twitch's device activation flow instead: the
+  login card shows an eight-character code, and **Login** opens
+  `https://www.twitch.tv/activate` in a popup with the code prefilled. It needs no
+  local browser, Xvfb, or noVNC. Twitch only issues device codes to its Smart Box
+  client id, so the miner uses `SMARTBOX` while this mode is selected; the default
+  flow keeps `ANDROID_APP`.
 - `WEBUI_BROWSER_PATH` selects a Chrome/Chromium executable. Otherwise an installed
   browser is preferred, followed by the latest Playwright cache and Zendriver's discovery.
 - `PLAYWRIGHT_BROWSERS_PATH` selects a non-default Playwright browser cache.
