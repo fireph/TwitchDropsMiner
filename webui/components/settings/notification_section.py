@@ -4,19 +4,29 @@ Notification settings for the WebUI.
 Everything is configured with Apprise URLs, one per line. That keeps the UI
 transport-agnostic: Discord, Telegram, ntfy, Gotify, Matrix, mail and the rest
 all arrive as URLs rather than as fields this project has to know about.
+
+Discord gets a small convenience layer: a normal
+``https://discord.com/api/webhooks/...`` link is converted to the Apprise
+``discord://`` form, and optional controls add the embed, bot name and avatar
+parameters. Other services are stored verbatim.
 """
 
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from nicegui import ui
 
 from translate import _
 from webui.notifications import (
+    DISCORD_DEFAULT_AVATAR_URL,
+    DISCORD_DEFAULT_BOT_NAME,
     EVENT_KEYS,
     apprise_available,
+    discord_url_settings,
+    is_discord_target,
+    normalize_discord_url,
     notifications,
     redact_url,
     validate_urls,
@@ -25,11 +35,11 @@ from webui.notifications import (
 if TYPE_CHECKING:
     from webui.manager import WebUIManager
 
-_PLACEHOLDER = "discord://webhook_id/webhook_token"
+_PLACEHOLDER = "https://discord.com/api/webhooks/... or discord://..."
 
 
 class NotificationSection:
-    """Card holding the Apprise targets, the optional name, and event toggles."""
+    """Card holding the Apprise targets, Discord options and event toggles."""
 
     def __init__(self, manager: "WebUIManager") -> None:
         self._manager = manager
@@ -41,10 +51,47 @@ class NotificationSection:
     def _settings(self):
         return self._manager._twitch.settings
 
+    # ------------------------------------------------------------------
+    # Widget helpers
+    # ------------------------------------------------------------------
+
+    def _widgets(self, client) -> dict[str, object]:
+        return self._el.get(getattr(client, "id", None), {})
+
+    @staticmethod
+    def _value(widgets: dict[str, object], key: str, default: Any = "") -> Any:
+        element = widgets.get(key)
+        return getattr(element, "value", default)
+
+    @staticmethod
+    def _set_value(widgets: dict[str, object], key: str, value: Any) -> None:
+        element = widgets.get(key)
+        if element is not None:
+            element.value = value  # type: ignore[attr-defined]
+
+    def _build_draft_url(self, widgets: dict[str, object], raw: str) -> str:
+        """Turn *raw* into the Apprise URL the Add/Save button would store."""
+        raw = (raw or "").strip()
+        if not raw or not is_discord_target(raw):
+            return raw
+        return normalize_discord_url(
+            raw,
+            botname=str(self._value(widgets, "bot") or ""),
+            avatar_url=str(self._value(widgets, "avatar") or ""),
+            embed=bool(self._value(widgets, "embed", True)),
+            # No footer control: Discord embeds are kept clean.
+            footer=False,
+            fields=bool(self._value(widgets, "fields", True)),
+        )
+
+    # ------------------------------------------------------------------
+    # Layout
+    # ------------------------------------------------------------------
+
     def build(self) -> None:
         settings = self._settings
         client = ui.context.client
-        widgets: dict[str, object] = {}
+        widgets: dict[str, object] = {"editing": None}
         self._el[client.id] = widgets
 
         with (
@@ -73,30 +120,86 @@ class NotificationSection:
                     .classes("flex-1 text-xs")
                     .props("dense outlined")
                 )
-                ui.button(
-                    icon="add",
-                    on_click=lambda: self._on_add(new_url, client),
-                ).props("dense flat round").tooltip(
-                    _("webui", "settings", "notifications", "add")
-                )
+                add_button = ui.button(
+                    _("webui", "settings", "notifications", "add"),
+                    on_click=lambda c=client: self._on_add(c),
+                ).props("dense no-caps")
+                cancel_button = ui.button(
+                    icon="close",
+                    on_click=lambda c=client: self._on_cancel(c),
+                ).props("dense flat round")
+                cancel_button.set_visibility(False)
                 new_url.on(
                     "keydown.enter",
-                    lambda _=None: self._on_add(new_url, client),
+                    lambda _=None, c=client: self._on_add(c),
                 )
+            widgets["url"] = new_url
+            widgets["add"] = add_button
+            widgets["cancel"] = cancel_button
+
+            with ui.expansion(
+                _("webui", "settings", "notifications", "discord_options"),
+                icon="smart_toy",
+                value=True,
+            ).classes("w-full text-xs"):
+                ui.label(
+                    _("webui", "settings", "notifications", "discord_hint")
+                ).classes("text-xs text-grey-500 whitespace-pre-wrap")
+                bot_input = (
+                    ui.input(
+                        label=_("webui", "settings", "notifications", "bot_name"),
+                        value=DISCORD_DEFAULT_BOT_NAME,
+                    )
+                    .classes("w-full text-xs")
+                    .props("dense outlined")
+                )
+                avatar_input = (
+                    ui.input(
+                        label=_("webui", "settings", "notifications", "avatar_url"),
+                        value=DISCORD_DEFAULT_AVATAR_URL,
+                    )
+                    .classes("w-full text-xs")
+                    .props("dense outlined")
+                )
+                with ui.row().classes("items-center gap-4"):
+                    embed_switch = ui.switch(
+                        _("webui", "settings", "notifications", "embed"),
+                        value=True,
+                    ).classes("text-xs")
+                    fields_switch = ui.switch(
+                        _("webui", "settings", "notifications", "fields"),
+                        value=True,
+                    ).classes("text-xs")
+                ui.label(
+                    _("webui", "settings", "notifications", "fields_hint")
+                ).classes("text-xs text-grey-500")
+                widgets["bot"] = bot_input
+                widgets["avatar"] = avatar_input
+                widgets["embed"] = embed_switch
+                widgets["fields"] = fields_switch
 
             widgets["list"] = ui.column().classes("w-full gap-1")
             widgets["status"] = ui.label("").classes(
                 "text-xs text-grey-500 whitespace-pre-wrap"
             )
+            ui.button(
+                _("webui", "settings", "notifications", "test"),
+                on_click=self._on_test,
+            ).props("no-caps").classes("text-sm")
 
             ui.label(_("webui", "settings", "notifications", "name")).classes(
                 "text-sm mt-1"
             )
-            ui.input(
-                value=str(getattr(settings, "notification_name", "") or ""),
-                placeholder="TDM",
-                on_change=lambda e: self._on_name(e.value),
-            ).classes("w-full text-sm").props("dense")
+            name_input = (
+                ui.input(
+                    value=str(getattr(settings, "notification_name", "") or ""),
+                    placeholder="TDM",
+                    on_change=lambda e, c=client: self._on_name(e.value, c),
+                )
+                .classes("w-full text-sm")
+                .props("dense")
+            )
+            widgets["name"] = name_input
 
             ui.label(_("webui", "settings", "notifications", "events")).classes(
                 "text-sm font-bold mt-1"
@@ -110,11 +213,6 @@ class NotificationSection:
                         value=bool(getattr(settings, f"notify_{key}", True)),
                         on_change=lambda e, k=key: self._on_event(k, e.value),
                     )
-
-            ui.button(
-                _("webui", "settings", "notifications", "test"),
-                on_click=self._on_test,
-            ).props("no-caps").classes("text-sm q-px-md mt-1")
 
         self._render(client)
         if hasattr(client, "on_disconnect"):
@@ -130,19 +228,67 @@ class NotificationSection:
             raw = raw.splitlines()
         return [str(url).strip() for url in raw if str(url).strip()]
 
-    def _on_add(self, field, client) -> None:
-        """Append whatever is in the input, ignoring blanks and duplicates."""
-        url = (field.value or "").strip()
-        if not url:
+    def _set_editing(self, widgets: dict[str, object], editing: bool) -> None:
+        add_button = widgets.get("add")
+        cancel_button = widgets.get("cancel")
+        if add_button is not None:
+            add_button.set_text(  # type: ignore[attr-defined]
+                _("webui", "settings", "notifications", "save")
+                if editing
+                else _("webui", "settings", "notifications", "add")
+            )
+        if cancel_button is not None:
+            cancel_button.set_visibility(editing)  # type: ignore[attr-defined]
+
+    def _on_add(self, client) -> None:
+        """Add the draft target, or save it over the one being edited."""
+        widgets = self._widgets(client)
+        field = widgets.get("url")
+        raw = str(getattr(field, "value", "") or "").strip()
+        if not raw:
             return
+        url = self._build_draft_url(widgets, raw)
         urls = self._urls()
-        if url in urls:
-            field.value = ""
-            return
-        urls.append(url)
+        editing = widgets.get("editing")
+        if isinstance(editing, int) and 0 <= editing < len(urls):
+            urls[editing] = url
+            widgets["editing"] = None
+        else:
+            if url in urls:
+                ui.notify(
+                    _("webui", "settings", "notifications", "already_configured"),
+                    type="warning",
+                    position="top",
+                )
+                return
+            urls.append(url)
         self._save("apprise_urls", urls)
-        field.value = ""
+        if field is not None:
+            field.value = ""  # type: ignore[attr-defined]
+        self._set_editing(widgets, False)
         self._render(client)
+
+    def _on_edit(self, index: int, client) -> None:
+        urls = self._urls()
+        if not (0 <= index < len(urls)):
+            return
+        url = urls[index]
+        widgets = self._widgets(client)
+        self._set_value(widgets, "url", url)
+        options = discord_url_settings(url)
+        if options is not None:
+            self._set_value(widgets, "bot", options["botname"])
+            self._set_value(widgets, "avatar", options["avatar_url"])
+            self._set_value(widgets, "embed", options["embed"])
+            self._set_value(widgets, "fields", options["fields"])
+        widgets["editing"] = index
+        self._set_editing(widgets, True)
+
+    def _on_cancel(self, client) -> None:
+        widgets = self._widgets(client)
+        widgets["editing"] = None
+        self._set_value(widgets, "url", "")
+        self._set_editing(widgets, False)
 
     def _on_remove(self, index: int, client) -> None:
         urls = self._urls()
@@ -150,10 +296,30 @@ class NotificationSection:
             return
         del urls[index]
         self._save("apprise_urls", urls)
+        self._on_cancel(client)
         self._render(client)
 
-    def _on_name(self, value: str) -> None:
-        self._save("notification_name", (value or "").strip()[:64])
+    def _on_name(self, value: str, client) -> None:
+        name = (value or "").strip()
+        if "://" in name:
+            # A pasted Apprise URL belongs in the target list, never in the
+            # title: the title goes to every target, so its token would leak.
+            widgets = self._widgets(client)
+            field = widgets.get("name")
+            if field is not None:
+                current = str(
+                    getattr(self._settings, "notification_name", "") or ""
+                )
+                # Reset on the next tick; assigning inside the change handler
+                # is overwritten by the input's own model update.
+                ui.timer(0.05, lambda: field.set_value(current), once=True)
+            ui.notify(
+                _("webui", "settings", "notifications", "name_is_url"),
+                type="warning",
+                position="top",
+            )
+            return
+        self._save("notification_name", name[:64])
 
     def _on_event(self, key: str, value: bool) -> None:
         self._save(f"notify_{key}", bool(value))
@@ -163,7 +329,7 @@ class NotificationSection:
         self._settings.save(force=True)
 
     # ------------------------------------------------------------------
-    # Status line and test delivery
+    # Status line and delivery
     # ------------------------------------------------------------------
 
     def _render(self, client) -> None:
@@ -187,6 +353,12 @@ class NotificationSection:
                             "flex-1 truncate "
                             + ("text-red-400" if url in invalid_set else "")
                         ).tooltip(url)
+                        ui.button(
+                            icon="edit",
+                            on_click=lambda _, i=index: self._on_edit(i, client),
+                        ).props("flat dense round size=sm").tooltip(
+                            _("webui", "settings", "notifications", "edit")
+                        )
                         ui.button(
                             icon="close",
                             on_click=lambda _, i=index: self._on_remove(i, client),

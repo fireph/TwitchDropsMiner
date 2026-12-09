@@ -23,6 +23,33 @@ from typing import Any, Iterable
 
 logger = logging.getLogger(__name__)
 
+# Discord webhook links are pasted as https://discord.com/api/webhooks/...
+# but Apprise only accepts the discord:// scheme. These hosts are the ones
+# Discord uses for webhooks.
+DISCORD_WEBHOOK_HOSTS = frozenset(
+    {
+        "discord.com",
+        "discordapp.com",
+        "ptb.discord.com",
+        "canary.discord.com",
+    }
+)
+
+# Optional defaults for the Discord notification controls. The avatar is the
+# project icon; users can clear either field to keep the webhook's own
+# name/avatar instead.
+DISCORD_DEFAULT_BOT_NAME = "Twitch Drops Miner"
+DISCORD_DEFAULT_AVATAR_URL = (
+    "https://raw.githubusercontent.com/fireph/TwitchDropsMiner/master/"
+    "appimage/pickaxe.png"
+)
+
+_TRUTHY_VALUES = frozenset({"1", "true", "yes", "on", "y"})
+
+# Apprise derives Discord embed colours from the notification type; this is
+# the fixed accent used instead, so cards match the project's purple.
+DISCORD_EMBED_COLOR = "#7d46ff"
+
 # Events a user can opt into individually. The same names back the
 # ``notify_<event>`` settings keys.
 EVENT_KEYS: tuple[str, ...] = (
@@ -51,6 +78,38 @@ def apprise_available() -> bool:
     return _apprise_module() is not None
 
 
+def apply_embed_color(hex_color: str) -> None:
+    """
+    Make Apprise's Discord embeds use *hex_color* on the left edge.
+
+    Apprise derives the accent from the notification type, so INFO deliveries
+    are always blue. Its only override is a complete payload template, which
+    also disables the ``##`` section-to-field conversion this project relies
+    on. Replacing the plugin's colour hook keeps the fields and applies the
+    project's fixed accent.
+    """
+    try:
+        from apprise.plugins.discord import NotifyDiscord  # type: ignore
+    except Exception:
+        return
+    digits = (hex_color or "").strip().lstrip("#")
+    if len(digits) != 6:
+        return
+    try:
+        color_int = int(digits, 16)
+    except ValueError:
+        return
+
+    def color(self, notify_type=None, color_type=None):
+        if color_type is int:
+            return color_int
+        if color_type is tuple:
+            return tuple(int(digits[i : i + 2], 16) for i in (0, 2, 4))
+        return f"#{digits.lower()}"
+
+    NotifyDiscord.color = color  # type: ignore[method-assign]
+
+
 def redact_url(url: str) -> str:
     """
     Shorten an Apprise URL for logs so tokens never reach the console.
@@ -69,6 +128,131 @@ def _clean_urls(urls: Iterable[str] | str) -> list[str]:
     if isinstance(urls, str):
         urls = urls.splitlines()
     return [str(url).strip() for url in urls if str(url).strip()]
+
+
+def _parse_discord_target(
+    url: str,
+) -> tuple[str, str, str, list[tuple[str, str]]] | None:
+    """
+    Split a Discord webhook into ``(webhook_id, token, botname, params)``.
+
+    Accepts the normal ``https://discord.com/api/webhooks/...`` link as well
+    as an Apprise ``discord://`` URL. Returns ``None`` for anything else.
+    """
+    url = (url or "").strip()
+    if not url:
+        return None
+    try:
+        split = urllib.parse.urlsplit(url)
+    except ValueError:
+        return None
+
+    params: list[tuple[str, str]] = []
+    botname = ""
+    if split.scheme.lower() in {"http", "https"}:
+        if (split.hostname or "").lower() not in DISCORD_WEBHOOK_HOSTS:
+            return None
+        parts = [part for part in split.path.split("/") if part]
+        if len(parts) < 4 or parts[0] != "api" or parts[1] != "webhooks":
+            return None
+        webhook_id, token = parts[2], parts[3]
+        params = urllib.parse.parse_qsl(split.query, keep_blank_values=True)
+    elif split.scheme.lower() == "discord":
+        webhook_id = split.hostname or ""
+        token = split.path.lstrip("/")
+        if not webhook_id or not token:
+            return None
+        # "botname" is the URL userinfo; urlsplit does not percent-decode it.
+        botname = urllib.parse.unquote(split.username or "")
+        params = urllib.parse.parse_qsl(split.query, keep_blank_values=True)
+    else:
+        return None
+
+    cleaned: list[tuple[str, str]] = []
+    for key, value in params:
+        key = key.lower()
+        # Discord's own query name differs from Apprise's argument.
+        if key == "thread_id":
+            key = "thread"
+        cleaned.append((key, value))
+    return webhook_id, token, botname, cleaned
+
+
+def _discord_bool(params: dict[str, str], key: str, default: bool) -> bool:
+    value = params.get(key)
+    if value is None:
+        return default
+    return value.strip().lower() in _TRUTHY_VALUES
+
+
+def is_discord_target(url: str) -> bool:
+    """True when *url* is a Discord webhook in either accepted form."""
+    return _parse_discord_target(url) is not None
+
+
+def normalize_discord_url(
+    url: str,
+    *,
+    botname: str | None = None,
+    avatar_url: str | None = None,
+    embed: bool | None = None,
+    footer: bool | None = None,
+    fields: bool | None = None,
+) -> str:
+    """
+    Return the Apprise form of a Discord webhook, applying UI options.
+
+    ``https://discord.com/api/webhooks/{id}/{token}`` becomes
+    ``discord://{id}/{token}``. ``None`` means "leave it alone", an empty
+    string removes the value. Non-Discord URLs are returned unchanged.
+    """
+    parsed = _parse_discord_target(url)
+    if parsed is None:
+        return url
+    webhook_id, token, existing_bot, param_list = parsed
+    params: dict[str, str] = dict(param_list)
+
+    name = existing_bot if botname is None else botname.strip()
+    if avatar_url is not None:
+        if avatar_url.strip():
+            params["avatar_url"] = avatar_url.strip()
+        else:
+            params.pop("avatar_url", None)
+    if embed is not None:
+        params["format"] = "markdown" if embed else "text"
+    if footer is not None:
+        params["footer"] = "yes" if footer else "no"
+    if fields is not None:
+        params["fields"] = "yes" if fields else "no"
+
+    netloc = webhook_id
+    if name:
+        netloc = f"{urllib.parse.quote(name, safe='')}@{webhook_id}"
+    path = f"/{urllib.parse.quote(token, safe='')}"
+    return urllib.parse.urlunsplit(
+        ("discord", netloc, path, urllib.parse.urlencode(params), "")
+    )
+
+
+def discord_url_settings(url: str) -> dict[str, Any] | None:
+    """
+    Read the editable settings back out of a Discord target.
+
+    Returns ``None`` for non-Discord URLs so the UI can leave the Discord
+    controls untouched while editing other services.
+    """
+    parsed = _parse_discord_target(url)
+    if parsed is None:
+        return None
+    _webhook_id, _token, botname, param_list = parsed
+    params = dict(param_list)
+    return {
+        "botname": botname,
+        "avatar_url": params.get("avatar_url", ""),
+        "embed": params.get("format", "").strip().lower() == "markdown",
+        "footer": _discord_bool(params, "footer", False),
+        "fields": _discord_bool(params, "fields", True),
+    }
 
 
 def validate_urls(urls: Iterable[str] | str) -> tuple[list[str], list[str]]:
@@ -124,8 +308,20 @@ class NotificationDispatcher:
         return _clean_urls(self._get("apprise_urls", []))
 
     def name(self) -> str:
-        """Optional name prefixed to outgoing titles."""
-        return str(self._get("notification_name", "") or "").strip()
+        """Optional name prefixed to outgoing titles.
+
+        A pasted Apprise URL is rejected here as well as in the settings UI:
+        the title is sent to every target, so a webhook token in it would be
+        leaked to all of them.
+        """
+        name = str(self._get("notification_name", "") or "").strip()
+        if "://" in name:
+            logger.warning(
+                "Ignoring notification_name that looks like a URL; "
+                "it would leak credentials in every notification title."
+            )
+            return ""
+        return name
 
     def configured(self) -> bool:
         return bool(self.urls())
@@ -168,15 +364,19 @@ class NotificationDispatcher:
             logger.warning("Notification delivery failed: %s", detail)
         return ok
 
-    def deliver(self, title: str, body: str) -> tuple[bool, str]:
+    def deliver(
+        self,
+        title: str,
+        body: str,
+    ) -> tuple[bool, str]:
         """
         Send one message synchronously and report (ok, detail).
 
         Every URL is attempted independently; Apprise itself keeps going when
         one target rejects the message.
         """
-        urls = self.urls()
-        if not urls:
+        targets = self.urls()
+        if not targets:
             return False, "No Apprise URLs are configured."
         apprise = _apprise_module()
         if apprise is None:
@@ -185,12 +385,15 @@ class NotificationDispatcher:
                 "The Apprise package is not installed; rebuild with "
                 "requirements-nicegui.txt.",
             )
+        # Apprise has no URL argument for the embed accent; patch it before
+        # the targets are added so every Discord message uses the same colour.
+        apply_embed_color(DISCORD_EMBED_COLOR)
         try:
             client = apprise.Apprise()
         except Exception as exc:  # a bad plugin must not reach the caller
             return False, f"{type(exc).__name__}: {exc}"
         added = 0
-        for url in urls:
+        for url in targets:
             try:
                 if client.add(url):
                     added += 1

@@ -10,8 +10,12 @@ from typing import Any
 import pytest
 
 from webui.notifications import (
+    DISCORD_EMBED_COLOR,
     EVENT_KEYS,
     NotificationDispatcher,
+    apply_embed_color,
+    discord_url_settings,
+    normalize_discord_url,
     redact_url,
     validate_urls,
 )
@@ -174,6 +178,95 @@ def test_notification_name_prefixes_the_title(
     assert dispatcher._titled("Drop claimed") == "[TDM 1] Drop claimed"
     _bind(dispatcher)
     assert dispatcher._titled("Drop claimed") == "Drop claimed"
+
+
+def test_notification_name_that_looks_like_a_url_is_ignored(
+    dispatcher: NotificationDispatcher,
+) -> None:
+    _bind(
+        dispatcher,
+        notification_name="https://discord.com/api/webhooks/1/token",
+    )
+    assert dispatcher.name() == ""
+    assert dispatcher._titled("Drop claimed") == "Drop claimed"
+
+
+# -- Discord URL helpers ---------------------------------------------------
+
+
+def test_normalize_discord_url_converts_a_standard_webhook() -> None:
+    url = normalize_discord_url(
+        "https://discord.com/api/webhooks/123/token?thread_id=456",
+        botname="Twitch Drops Miner",
+        avatar_url="https://example.com/a.png",
+        embed=True,
+        footer=False,
+        fields=True,
+    )
+    assert url.startswith("discord://Twitch%20Drops%20Miner@123/token?")
+    assert "format=markdown" in url
+    assert "footer=no" in url
+    assert "fields=yes" in url
+    assert "thread=456" in url
+    assert "avatar_url=https%3A%2F%2Fexample.com%2Fa.png" in url
+
+
+def test_discord_url_settings_round_trip() -> None:
+    url = normalize_discord_url(
+        "discord://123/token",
+        botname="My Bot",
+        avatar_url="https://example.com/a.png",
+        embed=True,
+        footer=True,
+        fields=False,
+    )
+    assert discord_url_settings(url) == {
+        "botname": "My Bot",
+        "avatar_url": "https://example.com/a.png",
+        "embed": True,
+        "footer": True,
+        "fields": False,
+    }
+
+
+def test_normalize_discord_url_clears_optional_values() -> None:
+    url = normalize_discord_url(
+        "https://discordapp.com/api/webhooks/123/token",
+        botname="",
+        avatar_url="",
+        embed=False,
+        footer=False,
+        fields=True,
+    )
+    assert url.startswith("discord://123/token?")
+    assert "avatar_url" not in url
+    assert "format=text" in url
+
+
+def test_normalize_discord_url_leaves_other_services_alone() -> None:
+    assert normalize_discord_url("ntfy://topic", embed=True) == "ntfy://topic"
+    assert discord_url_settings("ntfy://topic") is None
+
+
+# -- Discord embed colour --------------------------------------------------
+
+
+def test_embed_color_is_the_project_accent() -> None:
+    assert DISCORD_EMBED_COLOR == "#7d46ff"
+
+
+def test_apply_embed_color_overrides_the_discord_accent() -> None:
+    pytest.importorskip("apprise.plugins.discord")
+    from apprise.plugins.discord import NotifyDiscord
+
+    original = NotifyDiscord.color
+    try:
+        apply_embed_color(DISCORD_EMBED_COLOR)
+        plugin = object.__new__(NotifyDiscord)
+        assert plugin.color(None, int) == 0x7D46FF
+        assert plugin.color(None) == "#7d46ff"
+    finally:
+        NotifyDiscord.color = original  # type: ignore[method-assign]
 
 
 # -- synchronous delivery --------------------------------------------------
