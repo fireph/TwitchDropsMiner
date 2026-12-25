@@ -57,6 +57,7 @@ from .adapters import (
     HelpTabAdapter,
 )
 from .handlers import WebUIOutputHandler
+from .notifications import notifications
 from .html_utils import favicon_js, request_notification_permission_js
 from .components import (
     BasePanel,
@@ -95,6 +96,10 @@ class WebUIManager:
         self._close_requested = asyncio.Event()
         self._reload_requested = asyncio.Event()
         self._running = False
+
+        # Outbound notifications read their targets from the same settings
+        # object the UI writes to.
+        notifications.bind(twitch.settings)
 
         # Shared UI state
         self._current_icon: str = "pickaxe"
@@ -247,7 +252,26 @@ class WebUIManager:
             print(FILE_FORMATTER.format(record))
 
     def close(self, *args) -> int:
-        """Signal the main loop to shut down (mirrors GUIManager.close)."""
+        """Signal the main loop to shut down (mirrors GUIManager.close).
+
+        Runs on SIGTERM/SIGINT - i.e. ``docker stop`` or a watchtower/autoheal
+        restart - so this is the reliable place to say the container is going
+        down. Delivered inline rather than on a daemon thread because the
+        process exits as soon as this returns. Repeated calls (signal handler
+        followed by NiceGUI's shutdown hook) do not re-send it.
+        """
+        if not self._close_requested.is_set():
+            try:
+                notifications.send(
+                    "shutdown",
+                    "Miner is stopping",
+                    "The container is shutting down or being restarted "
+                    "(watchtower/autoheal update, or a `docker stop`).",
+                    block=True,
+                )
+            except Exception:
+                # A dead webhook must never block shutdown.
+                pass
         self._close_requested.set()
         self._twitch.close()
         return 0
