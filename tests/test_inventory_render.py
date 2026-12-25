@@ -452,6 +452,16 @@ def test_html_contains_text(campaign_kwargs, substring):
     assert substring in html
 
 
+def test_campaign_and_drop_use_theme_surface_classes():
+    """The inventory is raw HTML, so it must not hardcode the blue slate
+    palette; themes.py paints these hooks from the active palette."""
+    drop = _make_drop()
+    html = InventoryPanel._render_campaign_html(_make_campaign(drops=[drop]))
+    assert "tdm-inventory-campaign" in html
+    assert "tdm-inventory-drop" in html
+    assert "bg-slate" not in html
+
+
 @pytest.mark.parametrize(
     "field,value,expected",
     [

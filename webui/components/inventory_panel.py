@@ -194,14 +194,13 @@ class InventoryPanel(BasePanel):
             Tag("div")
             .classes(
                 "rounded p-2.5 flex flex-wrap gap-3 items-start w-full box-border",
-                "bg-slate-100 dark:bg-slate-700",
-                "border-1 border-black/[0.12] dark:border-white/[0.28]",
+                "tdm-inventory-campaign",
             )
             .add(
                 InventoryPanel._build_campaign_info(campaign),
                 Tag("div").classes(
                     "w-full h-px self-auto sm:w-px sm:h-auto sm:self-stretch sm:shrink-0",
-                    "bg-slate-300 dark:bg-slate-500",
+                    "tdm-inventory-divider",
                 ),
                 Tag("div")
                 .classes("flex flex-wrap gap-2 flex-1 items-start")
@@ -335,8 +334,7 @@ class InventoryPanel(BasePanel):
             .props(id=f"drop-{drop.id}")
             .classes(
                 "rounded p-3 flex flex-col items-center gap-1.5 min-w-0 max-w-full",
-                "bg-slate-200 dark:bg-slate-800",
-                "border-1 border-black/[0.12] dark:border-white/[0.28]",
+                "tdm-inventory-drop",
             )
             .add(
                 Tag("div")
