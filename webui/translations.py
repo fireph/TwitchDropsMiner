@@ -58,6 +58,9 @@ default_webui_translation: dict[str, Any] = {
             "show_browser": "Show login browser",
             "close_view": "Close view",
             "cancel_browser": "Cancel login",
+            "device_code": "Device code",
+            "device_code_hint": "Sign in at twitch.tv/activate with this code. "
+            "The link below opens the page with the code filled in.",
         },
         "inventory": {"no_campaigns": "No campaigns match the current filters."},
         "game_list": {

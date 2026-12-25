@@ -25,16 +25,26 @@ class LoginSection:
         self._browser_message = ""
         self._browser_starting = False
         self._browser_dialogs: list[ui.dialog] = []
+        self._device_code: str = ""
+        self._device_url: str = ""
 
     def update(self, status: str, user_id: int | None) -> None:
         self._login_state = self._key_for_status(status)
         self._user_str = str(user_id) if user_id is not None else "-"
         self._btn_enabled = True
+        if self._login_state != "required":
+            self._device_code = ""
+            self._device_url = ""
         if self._popup_maybe_open and self._login_state == "logged_in":
             self._close_login_popup()
         if self._login_state == "logged_in":
             for dialog in self._browser_dialogs:
                 dialog.close()
+
+    def set_device_code(self, user_code: str, page_url: str) -> None:
+        """Show the device activation code below the login button."""
+        self._device_code = user_code
+        self._device_url = page_url
 
     def update_browser(
         self,
@@ -116,6 +126,15 @@ class LoginSection:
                 with ui.row().classes("items-center gap-2"):
                     ui.spinner(size="sm").bind_visibility_from(self, "_browser_starting")
                     ui.label(_("webui", "login", "browser_login")).classes("text-xs")
+            else:
+                # Part of the device-code block: only explain the flow while a
+                # code is actually on screen, so the text disappears after a
+                # successful login instead of sitting there forever.
+                ui.label(_("webui", "login", "device_code_hint")).classes(
+                    "text-xs leading-relaxed"
+                ).bind_visibility_from(
+                    self, "_device_code", backward=lambda code: bool(code)
+                )
             with ui.row().classes("gap-4 items-start"):
                 ui.label(_("gui", "login", "labels")).classes(
                     "text-xs whitespace-pre leading-relaxed"
@@ -151,6 +170,29 @@ class LoginSection:
                     or (s == "logging_in" and self._manager.login.browser_login_enabled)
                 ),
             ).bind_enabled_from(self, "_btn_enabled")
+
+            with ui.column().classes("gap-1 w-full mt-1").bind_visibility_from(
+                self, "_device_code", backward=lambda code: bool(code)
+            ):
+                ui.label(_("webui", "login", "device_code")).classes("text-xs")
+                ui.label().classes(
+                    "text-xl font-mono font-bold tracking-widest"
+                ).bind_text_from(self, "_device_code")
+                ui.html("", sanitize=False).classes(
+                    "text-xs break-all"
+                ).bind_content_from(
+                    self,
+                    "_device_url",
+                    backward=lambda url: (
+                        '<a href="'
+                        + html.escape(url, quote=True)
+                        + '" target="_blank" rel="noopener noreferrer">'
+                        + html.escape(url)
+                        + "</a>"
+                    )
+                    if url
+                    else "",
+                )
 
     async def _open_login_popup(self) -> None:
         url = self._manager.login.page_url
