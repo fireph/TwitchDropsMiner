@@ -30,6 +30,16 @@ default_webui_translation: dict[str, Any] = {
                 "priority_link_override": "Mine unlinked games from the Priority List: "
             },
             "general": {"language": "Language: ", "invalid_proxy": "Invalid proxy URL"},
+            "api": {
+                "name": "API key",
+                "description": "Required by every API endpoint except /health. Send it as an X-API-Key header or as Authorization: Bearer <key>.",
+                "regenerate": "Regenerate",
+                "cancel": "Cancel",
+                "confirm": "Regenerate the API key? Clients using the old key will be rejected.",
+                "regenerated": "API key regenerated",
+                "copy_tooltip": "Copy API key",
+                "copied": "API key copied to clipboard",
+            },
         },
         "help": {
             "about": "About",
